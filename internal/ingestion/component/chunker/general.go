@@ -40,10 +40,12 @@ import (
 
 	"ragflow/internal/agent/runtime"
 	"ragflow/internal/common"
+	"ragflow/internal/entity"
 	"ragflow/internal/ingestion/component/progress"
 	"ragflow/internal/ingestion/component/schema"
 	"ragflow/internal/parser/chunk"
 	"ragflow/internal/parser/tableutil"
+	"ragflow/internal/tokenizer"
 )
 
 var contextSentencePattern = regexp.MustCompile(`([。!?？；！\n]|\. )`)
@@ -609,6 +611,16 @@ func attachGeneralMediaContext(units []schema.ChunkDoc, tableTokens, imageTokens
 			budget = tableTokens
 		}
 		if budget <= 0 {
+			continue
+		}
+		if _, localImage := units[i].Extra[entity.DOCXCellContextKey]; docType == "image" && localImage {
+			local, _ := units[i].GetExtraString(entity.DOCXCellContextKey)
+			units[i].ContextAbove, units[i].ContextBelow = "", ""
+			if local != "" {
+				if snippet := tokenizer.TrimContentToTokenLimit(local, budget); snippet != "" {
+					units[i].ContextAbove = snippet + "\n"
+				}
+			}
 			continue
 		}
 		units[i].ContextAbove = collectGeneralMediaContext(units, i, budget, true, pattern)
@@ -1354,6 +1366,16 @@ func mergeGeneralMetadata(dst *schema.ChunkDoc, src schema.ChunkDoc) {
 	if dst.PageNumber == nil {
 		dst.PageNumber = src.PageNumber
 	}
+	if dst.Mom == "" {
+		dst.Mom = src.Mom
+	}
+	if dst.Sheet == "" {
+		dst.Sheet = src.Sheet
+	}
+	if dst.SheetIndex == nil {
+		dst.SheetIndex = src.SheetIndex
+	}
+
 	if dst.Extra == nil && len(src.Extra) > 0 {
 		dst.Extra = make(map[string]json.RawMessage, len(src.Extra))
 	}
