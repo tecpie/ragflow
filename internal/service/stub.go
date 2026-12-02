@@ -341,3 +341,7 @@ func checkSearchUpdatePermission(ctx context.Context, searchID string) error {
 		ID:   searchID,
 	}, permission.OperationUpdate)
 }
+
+func deleteFileCommitsEE(context.Context, *gorm.DB, string, []string, []string, *DeleteUserResult) error {
+	return nil
+}

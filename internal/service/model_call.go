@@ -81,7 +81,9 @@ func (s *ModelCallService) ChatToModelWithMessages(ctx context.Context, modelRef
 			response = resp
 			callCode = common.CodeSuccess
 			return nil
-		}, AuxChatFailoverCanRetry)
+		},
+		func(m *modelModule.ChatModel) string { return m.ModelID },
+		AuxChatFailoverCanRetry)
 	if err != nil {
 		return nil, callCode, err
 	}
@@ -115,6 +117,7 @@ func (s *ModelCallService) ChatToModelStreamWithSender(ctx context.Context, mode
 			callCode = common.CodeSuccess
 			return nil
 		},
+		func(m *modelModule.ChatModel) string { return m.ModelID },
 		func(err error) bool { return !delivered && AuxChatFailoverCanRetry(err) })
 	if err != nil {
 		return callCode, err
@@ -163,6 +166,7 @@ func (s *ModelCallService) EmbedText(ctx context.Context, modelRef string, texts
 			callCode = common.CodeSuccess
 			return nil
 		},
+		func(m *modelModule.EmbeddingModel) string { return m.ModelID },
 		func(err error) bool { return !invalid && AuxChatFailoverCanRetry(err) })
 	if err != nil {
 		return nil, callCode, err
@@ -211,7 +215,9 @@ func (s *ModelCallService) RerankDocument(ctx context.Context, modelRef, query s
 			response = resp
 			callCode = common.CodeSuccess
 			return nil
-		}, AuxChatFailoverCanRetry)
+		},
+		func(m *modelModule.RerankModel) string { return m.ModelID },
+		AuxChatFailoverCanRetry)
 	if err != nil {
 		return nil, callCode, err
 	}
@@ -246,7 +252,9 @@ func (s *ModelCallService) TranscribeAudio(ctx context.Context, modelRef string,
 			response = resp
 			callCode = common.CodeSuccess
 			return nil
-		}, AuxChatFailoverCanRetry)
+		},
+		func(m *modelModule.ASRModel) string { return m.ModelID },
+		AuxChatFailoverCanRetry)
 	if err != nil {
 		return nil, callCode, err
 	}
@@ -279,6 +287,7 @@ func (s *ModelCallService) TranscribeAudioStream(ctx context.Context, modelRef s
 			callCode = common.CodeSuccess
 			return nil
 		},
+		func(m *modelModule.ASRModel) string { return m.ModelID },
 		func(err error) bool { return !delivered && AuxChatFailoverCanRetry(err) })
 	if err != nil {
 		return callCode, err
@@ -314,7 +323,9 @@ func (s *ModelCallService) AudioSpeech(ctx context.Context, modelRef string, aud
 			response = resp
 			callCode = common.CodeSuccess
 			return nil
-		}, AuxChatFailoverCanRetry)
+		},
+		func(m *modelModule.TTSModel) string { return m.ModelID },
+		AuxChatFailoverCanRetry)
 	if err != nil {
 		return nil, callCode, err
 	}
@@ -348,7 +359,9 @@ func (s *ModelCallService) AudioSpeechForTenant(ctx context.Context, modelRef, t
 			response = resp
 			callCode = common.CodeSuccess
 			return nil
-		}, AuxChatFailoverCanRetry)
+		},
+		func(m *modelModule.TTSModel) string { return m.ModelID },
+		AuxChatFailoverCanRetry)
 	if err != nil {
 		return nil, callCode, err
 	}
@@ -381,6 +394,7 @@ func (s *ModelCallService) AudioSpeechStream(ctx context.Context, modelRef strin
 			callCode = common.CodeSuccess
 			return nil
 		},
+		func(m *modelModule.TTSModel) string { return m.ModelID },
 		func(err error) bool { return !delivered && AuxChatFailoverCanRetry(err) })
 	if err != nil {
 		return callCode, err
@@ -416,7 +430,9 @@ func (s *ModelCallService) OCRFile(ctx context.Context, modelRef string, content
 			response = resp
 			callCode = common.CodeSuccess
 			return nil
-		}, AuxChatFailoverCanRetry)
+		},
+		func(m *modelModule.OCRModel) string { return m.ModelID },
+		AuxChatFailoverCanRetry)
 	if err != nil {
 		return nil, callCode, err
 	}

@@ -10,6 +10,7 @@ import (
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
 	"ragflow/internal/ingestion/component"
+	"ragflow/internal/license"
 	"ragflow/internal/parser/parser"
 	"ragflow/internal/parser/tableutil"
 	"ragflow/internal/permission"
@@ -320,7 +321,7 @@ func parseFileContent(ctx context.Context, filename string, data []byte) (string
 	}
 	fp, actual, err := parser.GetTextOnlyParser(fileType, data)
 	if err != nil {
-		if errors.Is(err, utility.ErrFeatureDisabled) {
+		if errors.Is(err, license.ErrFeatureDisabled) {
 			return "", err
 		}
 		return string(data), nil
@@ -330,7 +331,7 @@ func parseFileContent(ctx context.Context, filename string, data []byte) (string
 	}
 	res := fp.ParseWithResult(ctx, filename, data)
 	if res.Err != nil {
-		if errors.Is(res.Err, utility.ErrFeatureDisabled) {
+		if errors.Is(res.Err, license.ErrFeatureDisabled) {
 			return "", res.Err
 		}
 		return string(data), nil

@@ -55,3 +55,7 @@ func ToggleFile() gin.HandlerFunc       { return allowAll() }
 func ToggleMemory() gin.HandlerFunc     { return allowAll() }
 func ToggleModel() gin.HandlerFunc      { return allowAll() }
 func ToggleEvaluation() gin.HandlerFunc { return allowAll() }
+
+// registerWikiPageVersionRoutesEE registers no wiki page history routes in the
+// community edition: the feature is enterprise-only.
+func registerWikiPageVersionRoutesEE(_ *gin.RouterGroup) {}

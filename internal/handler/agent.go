@@ -24,6 +24,7 @@ import (
 	"io"
 	"mime/multipart"
 	"ragflow/internal/engine/kvrocks"
+	"ragflow/internal/license"
 	"strconv"
 	"strings"
 	"time"
@@ -40,7 +41,6 @@ import (
 	pipelinepkg "ragflow/internal/ingestion/pipeline"
 	"ragflow/internal/service"
 	"ragflow/internal/service/file"
-	"ragflow/internal/utility"
 
 	dslpkg "ragflow/internal/agent/dsl"
 )
@@ -228,7 +228,7 @@ func mapAgentError(err error) (common.ErrorCode, string) {
 	if err == nil {
 		return common.CodeSuccess, ""
 	}
-	if errors.Is(err, utility.ErrFeatureDisabled) {
+	if errors.Is(err, license.ErrFeatureDisabled) {
 		return common.CodeForbidden, err.Error()
 	}
 	if errors.Is(err, service.ErrAgentNotOwner) {
@@ -1583,7 +1583,7 @@ func (h *AgentHandler) GetAgentLogs(c *gin.Context) {
 		isPipeline = service.IsIngestionCanvas(cv)
 	}
 	if isPipeline && !service.IngestionPipelinePreviewEnabled() {
-		respondFeatureDisabled(c, utility.ErrFeatureDisabled)
+		respondFeatureDisabled(c, license.ErrFeatureDisabled)
 		return
 	}
 	logCanvasID := canvasID

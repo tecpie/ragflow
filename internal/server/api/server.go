@@ -143,7 +143,6 @@ func Run(ctx context.Context, serverName string, arguments *bootstrap.ServerArgs
 	searchHandler.SetCompletionDependencies(modelFactory, askService)
 	pluginHandler := handler.NewPluginHandler(service.NewPluginService())
 	modelHandler := handler.NewModelHandler(service.NewModelProviderService())
-	fileCommitHandler := handler.NewFileCommitHandler(file.NewFileCommitService())
 
 	// Dify retrieval handler
 	retrievalService := nlp.NewRetrievalService(docEngine, documentDAO)
@@ -160,7 +159,7 @@ func Run(ctx context.Context, serverName string, arguments *bootstrap.ServerArgs
 	pipelineHandler := handler.NewPipelineHandler()
 	compilationTemplateHandler := handler.NewCompilationTemplateHandler(service.NewCompilationTemplateService())
 	compilationTemplateGroupHandler := handler.NewCompilationTemplateGroupHandler(service.NewCompilationTemplateGroupService())
-	datasetArtifactHandler := handler.NewDatasetArtifactHandler(service.NewDatasetArtifactService(), datasetsService, file.NewFileCommitService())
+	datasetArtifactHandler := handler.NewDatasetArtifactHandler(service.NewDatasetArtifactService(), datasetsService)
 	ontologyHandler := handler.NewOntologyHandler(service.NewOntologyService())
 	evaluationService := service.NewEvaluationService(chatSessionService, modelFactory)
 	evaluationHandler := handler.NewEvaluationHandler(evaluationService)
@@ -193,7 +192,6 @@ func Run(ctx context.Context, serverName string, arguments *bootstrap.ServerArgs
 		difyRetrievalHandler,
 		pluginHandler,
 		modelHandler,
-		fileCommitHandler,
 		openaiChatHandler,
 		botHandler,
 		componentsHandler,
