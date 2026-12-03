@@ -319,7 +319,8 @@ export interface IAgentLogResponse {
   errors: string;
   source: AgentSessionSource | null;
   user_id: string;
-  dsl: string;
+  dsl?: DSL;
+  agent_version_id?: string | null;
   name: string;
   version_title: string;
   is_new?: boolean;
@@ -332,6 +333,7 @@ export interface IAgentLogsRequest {
   include_history?: boolean;
   include_reference?: boolean;
   include_prompt?: boolean;
+  include_dsl?: boolean;
   keywords?: string;
   to_date?: string | Date;
   from_date?: string | Date;
