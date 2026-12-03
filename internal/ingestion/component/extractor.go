@@ -63,10 +63,10 @@ import (
 	"ragflow/internal/ingestion/component/globals"
 	"ragflow/internal/ingestion/component/progress"
 	"ragflow/internal/ingestion/component/schema"
-	"ragflow/internal/modelcontext"
 	syncerconnector "ragflow/internal/syncer/connector"
 	"ragflow/internal/tokenizer"
 	"ragflow/internal/utility"
+	"ragflow/internal/utility/modelcontext"
 )
 
 // componentNameExtractor is the canonical Extractor component name; the value

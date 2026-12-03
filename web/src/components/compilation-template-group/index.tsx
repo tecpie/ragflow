@@ -19,8 +19,16 @@ import { SettingsFormLayout } from '@/components/settings-form-layout';
 import { Button } from '@/components/ui/button';
 import { Form } from '@/components/ui/form';
 import { CompilationTemplateKind } from '@/constants/compilation';
+import { ICompilationTemplateBuiltin } from '@/interfaces/database/compilation-template';
 import { Plus } from 'lucide-react';
-import { FormEvent, MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  FormEvent,
+  MouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useFieldArray, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 
@@ -35,6 +43,7 @@ import { buildConfigFromBuiltin } from './utils';
 
 type CompilationTemplateGroupEditorProps = {
   id?: string;
+  lockedTemplate?: ICompilationTemplateBuiltin;
   onSuccess: (result: CompilationTemplateGroupSaveResult) => void;
   onCancel: () => void;
   cancelText: string;
@@ -58,6 +67,7 @@ function unusedTemplateName(label: string, names: string[]) {
 // The parent must give it a bounded-height flex column to fill.
 export function CompilationTemplateGroupEditor({
   id,
+  lockedTemplate,
   onSuccess,
   onCancel,
   cancelText,
@@ -66,7 +76,11 @@ export function CompilationTemplateGroupEditor({
 }: CompilationTemplateGroupEditorProps) {
   const { t } = useTranslation();
   const { form, kindOptions, builtins, onSubmit, isLoading } =
-    useEditNextCompilationTemplateGroup({ id, onSuccess });
+    useEditNextCompilationTemplateGroup({
+      id,
+      lockedTemplate,
+      onSuccess,
+    });
   const { append, remove } = useFieldArray({
     control: form.control,
     name: 'templates',
@@ -243,6 +257,7 @@ export function CompilationTemplateGroupEditor({
                     builtins={builtins}
                     kindOptions={kindOptions}
                     selectedTemplateIndex={selectedTemplateIndex}
+                    templateSelectionDisabled={Boolean(lockedTemplate)}
                   >
                     {isArtifacts && (
                       <BlueprintSection

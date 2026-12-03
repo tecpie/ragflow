@@ -48,6 +48,7 @@ type TemplateConfigurationProps = {
   builtins: ICompilationTemplateBuiltin[];
   kindOptions: { label: string; value: string }[];
   selectedTemplateIndex: number;
+  templateSelectionDisabled?: boolean;
   children?: ReactNode;
 };
 
@@ -56,6 +57,7 @@ export function TemplateConfiguration({
   builtins,
   kindOptions,
   selectedTemplateIndex,
+  templateSelectionDisabled = false,
   children,
 }: TemplateConfigurationProps) {
   const { t } = useTranslation();
@@ -165,7 +167,7 @@ export function TemplateConfiguration({
             <SelectWithSearch
               value={field.value}
               onChange={(value) => handleKindChange(field, value)}
-              disabled={field.disabled}
+              disabled={templateSelectionDisabled || field.disabled}
               options={availableKindOptions}
               placeholder={t('common.selectPlaceholder')}
             />

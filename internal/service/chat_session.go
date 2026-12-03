@@ -198,7 +198,11 @@ func (s *ChatSessionService) GetSession(ctx context.Context, chatID, sessionID s
 	if session.DialogID != chatID {
 		return nil, common.CodeDataError, errors.New("session does not belong to this chat")
 	}
-	if err = authorizeChatSessionOwner(ctx, chatID, session, permission.OperationUpdate, s.permissionChecker); err != nil {
+	ownerOperation := permission.OperationUpdate
+	if session.Source == entity.ChatSessionSourceEmbedWeb {
+		ownerOperation = permission.OperationRead
+	}
+	if err = authorizeChatSessionOwner(ctx, chatID, session, ownerOperation, s.permissionChecker); err != nil {
 		code, normalizedErr := permissionresponse.NormalizeHidden(err)
 		return nil, code, normalizedErr
 	}
@@ -311,7 +315,9 @@ func (s *ChatSessionService) DeleteSessions(ctx context.Context, chatID string, 
 			}
 			sessionIDs = sessionIDs[:0]
 			for _, session := range sessions {
-				sessionIDs = append(sessionIDs, session.ID)
+				if session.Source != entity.ChatSessionSourceEmbedWeb {
+					sessionIDs = append(sessionIDs, session.ID)
+				}
 			}
 			if len(sessionIDs) == 0 {
 				return map[string]interface{}{}, "success", common.CodeSuccess, nil
@@ -336,6 +342,10 @@ func (s *ChatSessionService) DeleteSessions(ctx context.Context, chatID string, 
 		if werr := authorizeChatSessionOwner(ctx, chatID, session, permission.OperationDelete, s.permissionChecker); werr != nil {
 			_, normalizedErr := permissionresponse.NormalizeHidden(werr)
 			errorsList = append(errorsList, fmt.Sprintf("%s: %s", normalizedErr, sid))
+			continue
+		}
+		if session.Source == entity.ChatSessionSourceEmbedWeb {
+			errorsList = append(errorsList, fmt.Sprintf("%s: %s", errEmbedWebSessionReadOnly, sid))
 			continue
 		}
 
@@ -476,6 +486,9 @@ func (s *ChatSessionService) UpdateSession(ctx context.Context, chatID, sessionI
 		code, normalizedErr := permissionresponse.NormalizeHidden(err)
 		return nil, code, normalizedErr
 	}
+	if session.Source == entity.ChatSessionSourceEmbedWeb {
+		return nil, common.CodeForbidden, errEmbedWebSessionReadOnly
+	}
 
 	if _, ok := req["message"]; ok {
 		return nil, common.CodeDataError, errors.New("`messages` cannot be changed")
@@ -498,7 +511,7 @@ func (s *ChatSessionService) UpdateSession(ctx context.Context, chatID, sessionI
 	updateFields := make(map[string]interface{})
 	for k, v := range req {
 		switch k {
-		case "id", "dialog_id", "chat_id", "user_id", "source":
+		case "id", "dialog_id", "chat_id", "user_id", "source", "Source":
 			continue
 		default:
 			updateFields[k] = v
@@ -542,6 +555,9 @@ func (s *ChatSessionService) DeleteSessionMessage(ctx context.Context, chatID, s
 	if werr := authorizeChatSessionOwner(ctx, chatID, session, permission.OperationDelete, s.permissionChecker); werr != nil {
 		code, normalizedErr := permissionresponse.NormalizeHidden(werr)
 		return nil, code, normalizedErr
+	}
+	if session.Source == entity.ChatSessionSourceEmbedWeb {
+		return nil, common.CodeForbidden, errEmbedWebSessionReadOnly
 	}
 
 	messages := parseMessages(session.Message)
@@ -604,6 +620,9 @@ func (s *ChatSessionService) UpdateMessageFeedback(ctx context.Context, chatID, 
 	if err = authorizeChatSessionFeedback(ctx, chatID, session, s.permissionChecker); err != nil {
 		code, normalizedErr := permissionresponse.NormalizeHidden(err)
 		return nil, code, normalizedErr
+	}
+	if session.Source == entity.ChatSessionSourceEmbedWeb {
+		return nil, common.CodeForbidden, errEmbedWebSessionReadOnly
 	}
 	dialog, err := s.chatSessionDAO.GetDialogByID(ctx, dao.DB, chatID)
 	if err != nil {
@@ -1188,6 +1207,9 @@ func (s *ChatSessionService) ChatCompletions(
 					code, normalizedErr := permissionresponse.NormalizeHidden(err)
 					return fail(common.NewCodedError(code, normalizedErr.Error()))
 				}
+			}
+			if session.Source == entity.ChatSessionSourceEmbedWeb {
+				return fail(common.NewCodedError(common.CodeForbidden, errEmbedWebSessionReadOnly.Error()))
 			}
 		} else if storeHistoryMessages {
 			if raw, ok := kwargs["user_id"].(string); ok {
