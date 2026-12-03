@@ -2054,31 +2054,11 @@ func (s *AgentService) RunAgent(ctx context.Context, canvasID, sessionID, versio
 		}
 		dsl = normalisedDSLForRun(versionRow)
 	}
-	channelRun, _ := ctx.Value(channelAgentRunContextKey{}).(bool)
-	refreshSessionDSL := channelRun && version == ""
-	eventVersion := version
-	keepSessionGraph := false
-	if existingSession != nil && len(existingSession.DSL) > 0 {
-		if refreshSessionDSL && !paused {
-			dsl = refreshChannelAgentDSL(dsl, existingSession.DSL)
-		} else {
-			// A stored graph is a legacy session snapshot. Rows that only carry
-			// runtime keys are overlaid after the canvas or version DSL is reset.
-			dsl = applySessionDSL(dsl, existingSession.DSL)
-			keepSessionGraph = sessionDSLHasGraph(existingSession.DSL)
-			if keepSessionGraph {
-				eventVersion = ""
-			}
-		}
-	}
 	var sessionState entity.JSONMap
 	if existingSession != nil {
 		sessionState = existingSession.RuntimeState
-		if len(sessionState) == 0 {
-			sessionState = sessionRuntimeDSL(existingSession.DSL)
-		}
 	}
-	if len(dsl) > 0 && !keepSessionGraph {
+	if len(dsl) > 0 {
 		dsl = dslpkg.ResetForNewSession(dsl)
 		if version == "" {
 			dslpkg.RestoreConversationState(dsl, sessionState)
@@ -2107,7 +2087,7 @@ func (s *AgentService) RunAgent(ctx context.Context, canvasID, sessionID, versio
 	if err := persistQuestion(); err != nil {
 		return nil, err
 	}
-	run := s.buildRunFunc(canvasID, versionRow, dsl, keepSessionGraph)
+	run := s.buildRunFunc(canvasID, versionRow, dsl)
 
 	root := map[string]any{
 		"__message_id__": messageID,
@@ -2192,7 +2172,7 @@ func (s *AgentService) RunAgent(ctx context.Context, canvasID, sessionID, versio
 		case <-lifecycleDone:
 		}
 	}()
-	runCtx = withAgentEventLog(runCtx, agentTenantID, userID, canvasID, eventVersion, dsl)
+	runCtx = withAgentEventLog(runCtx, agentTenantID, userID, canvasID, version, dsl)
 	inner := s.runner.Run(runCtx, run, canvasID, sessionID, userInput, root)
 
 	out := make(chan canvas.RunEvent, 8)
@@ -2332,7 +2312,7 @@ func checkAgentSessionRunPermission(ctx context.Context, session *entity.API4Con
 // targeted UserFillUp node (compile.go:53-55 lists them via
 // compose.WithInterruptBeforeNodes) resumes and reads the user's
 // follow-up via compose.GetResumeContext.
-func (s *AgentService) buildRunFunc(canvasID string, versionRow *entity.UserCanvasVersion, dsl map[string]any, keepSessionGraph bool) canvas.RunFunc {
+func (s *AgentService) buildRunFunc(canvasID string, versionRow *entity.UserCanvasVersion, dsl map[string]any) canvas.RunFunc {
 	return func(ctx context.Context, root map[string]any) (runState *canvas.CanvasState, runErr error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -2442,7 +2422,7 @@ func (s *AgentService) buildRunFunc(canvasID string, versionRow *entity.UserCanv
 				answer = fmt.Sprintf("No published version found for canvas %q — publish a version before running.", canvasID)
 			}
 			state.RecordOutput("answer", "answer", answer)
-			if err := s.persistAgentRunSession(ctx, canvasID, sessionID, messageID, userInput, answer, "", nil, dsl, state, true, keepSessionGraph); err != nil {
+			if err := s.persistAgentRunSession(ctx, canvasID, sessionID, messageID, userInput, answer, "", nil, dsl, state, true); err != nil {
 				return nil, canvas.NewInternalRunError(fmt.Errorf("persist agent session: %w: %w", err, ErrAgentStorageError))
 			}
 			// Emit a message event so the SSE surface matches the
@@ -2699,7 +2679,7 @@ func (s *AgentService) buildRunFunc(canvasID string, versionRow *entity.UserCanv
 				if answer != "" {
 					appendAssistantHistory(state, partialAssistantOutput(answer, downloads, attachment))
 				}
-				if persistErr := s.persistAgentRunSession(ctx, canvasID, sessionID, messageID, userInput, answer, thinking, referencePayload, dsl, state, answer != "", keepSessionGraph); persistErr != nil {
+				if persistErr := s.persistAgentRunSession(ctx, canvasID, sessionID, messageID, userInput, answer, thinking, referencePayload, dsl, state, answer != ""); persistErr != nil {
 					return nil, canvas.NewInternalRunError(
 						fmt.Errorf("persist interrupted agent session: %w: %w", persistErr, ErrAgentStorageError),
 					)
@@ -2727,7 +2707,7 @@ func (s *AgentService) buildRunFunc(canvasID string, versionRow *entity.UserCanv
 					emitAgentMessageEvents(emit, failureText, thinking, referencePayload)
 					visibleAnswer = failureText
 				}
-				if persistErr := s.persistAgentRunSession(ctx, canvasID, sessionID, messageID, userInput, visibleAnswer, thinking, referencePayload, dsl, state, visibleAnswer != "", keepSessionGraph); persistErr != nil {
+				if persistErr := s.persistAgentRunSession(ctx, canvasID, sessionID, messageID, userInput, visibleAnswer, thinking, referencePayload, dsl, state, visibleAnswer != ""); persistErr != nil {
 					s.markAgentSessionFailed(ctx2, canvasID, sessionID, "persist session: "+persistErr.Error())
 					s.markRunFailed(ctx2, runID, "persist session: "+persistErr.Error())
 					return nil, canvas.NewInternalRunError(
@@ -2755,7 +2735,7 @@ func (s *AgentService) buildRunFunc(canvasID string, versionRow *entity.UserCanv
 		// template literals; retaining it in the prompt history makes the model
 		// reproduce and amplify those literals on later turns.
 		appendAssistantHistory(state, partialAssistantOutput(answer, downloads, attachment))
-		if persistErr := s.persistAgentRunSession(ctx, canvasID, sessionID, messageID, userInput, answer, thinking, referencePayload, dsl, state, true, keepSessionGraph); persistErr != nil {
+		if persistErr := s.persistAgentRunSession(ctx, canvasID, sessionID, messageID, userInput, answer, thinking, referencePayload, dsl, state, true); persistErr != nil {
 			s.markAgentSessionFailed(ctx2, canvasID, sessionID, "persist session: "+persistErr.Error())
 			s.markRunFailed(ctx2, runID, "persist session: "+persistErr.Error())
 			return nil, canvas.NewInternalRunError(
@@ -2858,7 +2838,6 @@ func (s *AgentService) createAgentRunSession(
 		ExpUserID: &userID,
 		Message:   agentSessionInitialMessages(runDSL),
 		Source:    &source,
-		DSL:       sessionRuntimeDSL(runDSL),
 	}
 	if versionRow != nil {
 		session.AgentVersionID = &versionRow.ID
@@ -2981,7 +2960,6 @@ func (s *AgentService) persistAgentRunSession(
 	runDSL map[string]any,
 	state *canvas.CanvasState,
 	appendAssistantMessage bool,
-	keepSessionGraph bool,
 ) error {
 	now := float64(time.Now().UnixNano()) / 1e9
 	if sessionID == "" || s == nil || s.api4ConversationDAO == nil || dao.DB == nil {
@@ -3015,148 +2993,8 @@ func (s *AgentService) persistAgentRunSession(
 	}
 	if state != nil {
 		updates["runtime_state"] = buildAgentSessionState(runDSL, state)
-		updates["dsl"] = buildPersistedAgentDSL(runDSL, state, keepSessionGraph)
 	}
 	return s.api4ConversationDAO.UpdateHistory(ctx, dao.DB, sessionID, agentID, userID, updates, history)
-}
-
-// sessionRuntimeKeys are the only DSL fields a conversation owns. The canvas
-// graph (components, graph, variables) stays on user_canvas / user_canvas_version.
-var sessionRuntimeKeys = []string{"history", "memory", "globals", "path", "retrieval"}
-
-func sessionRuntimeDSL(dsl map[string]any) entity.JSONMap {
-	if len(dsl) == 0 {
-		return nil
-	}
-	out := make(entity.JSONMap)
-	for _, key := range sessionRuntimeKeys {
-		if value, ok := dsl[key]; ok {
-			out[key] = value
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func sessionDSLHasGraph(dsl map[string]any) bool {
-	components, ok := dsl["components"].(map[string]any)
-	return ok && len(components) > 0
-}
-
-// applySessionDSL keeps a stored canvas snapshot when the row still has one.
-// Rows that only carry runtime state are overlaid onto the canvas or version
-// loaded for this run.
-func applySessionDSL(base map[string]any, stored entity.JSONMap) map[string]any {
-	if len(stored) == 0 {
-		return base
-	}
-	if sessionDSLHasGraph(stored) {
-		return dslpkg.NormalizeForRun(stored)
-	}
-	if base == nil {
-		base = map[string]any{}
-	}
-	for _, key := range sessionRuntimeKeys {
-		if value, ok := stored[key]; ok {
-			base[key] = value
-		}
-	}
-	return dslpkg.NormalizeForRun(base)
-}
-
-// refreshChannelAgentDSL keeps conversation data while replacing the workflow.
-func refreshChannelAgentDSL(dsl, previous map[string]any) map[string]any {
-	dsl = dslpkg.ResetForNewSession(dsl)
-	for _, key := range []string{"history", "memory"} {
-		if value, ok := previous[key]; ok {
-			dsl[key] = value
-		}
-	}
-	globals, _ := dsl["globals"].(map[string]any)
-	if globals == nil {
-		globals = map[string]any{}
-		dsl["globals"] = globals
-	}
-	oldGlobals, _ := previous["globals"].(map[string]any)
-	variables, _ := dsl["variables"].(map[string]any)
-	oldVariables, _ := previous["variables"].(map[string]any)
-	for key, value := range oldGlobals {
-		switch key {
-		case "sys.history", "sys.conversation_turns":
-			globals[key] = value
-		default:
-			if !strings.HasPrefix(key, "env.") {
-				continue
-			}
-			name := strings.TrimPrefix(key, "env.")
-			if current, ok := globals[key]; ok &&
-				reflect.TypeOf(current) == reflect.TypeOf(value) &&
-				reflect.DeepEqual(variables[name], oldVariables[name]) {
-				globals[key] = value
-			}
-		}
-	}
-	return dsl
-}
-
-func buildPersistedAgentDSL(runDSL map[string]any, state *canvas.CanvasState, keepGraph bool) entity.JSONMap {
-	var dsl entity.JSONMap
-	if keepGraph {
-		dsl = make(entity.JSONMap, len(runDSL)+3)
-		for key, value := range runDSL {
-			dsl[key] = value
-		}
-	} else {
-		dsl = sessionRuntimeDSL(runDSL)
-		if dsl == nil {
-			dsl = entity.JSONMap{}
-		}
-	}
-	if state == nil {
-		if len(dsl) == 0 {
-			return nil
-		}
-		return dsl
-	}
-	globals := make(map[string]any)
-	if existing, ok := dsl["globals"].(map[string]any); ok {
-		for key, value := range existing {
-			globals[key] = value
-		}
-	}
-	sysValues, envValues, globalValues := state.SnapshotNamespaces()
-	for key := range globals {
-		switch {
-		case strings.HasPrefix(key, "sys."):
-			if value, exists := sysValues[strings.TrimPrefix(key, "sys.")]; exists {
-				globals[key] = value
-			}
-		case strings.HasPrefix(key, "env."):
-			if value, exists := envValues[strings.TrimPrefix(key, "env.")]; exists {
-				globals[key] = value
-			}
-		default:
-			if value, exists := globalValues[key]; exists {
-				globals[key] = value
-			}
-		}
-	}
-	for key, value := range globalValues {
-		if strings.HasPrefix(key, "begin@") {
-			globals[key] = value
-		}
-	}
-	for _, key := range []string{"query", "user_id", "conversation_turns", "files", "history", "date"} {
-		if value, exists := sysValues[key]; exists {
-			globals["sys."+key] = value
-		}
-	}
-	dsl["globals"] = globals
-	dsl["history"] = canvas.EncodeHistory(state.SnapshotHistory())
-	dsl["memory"] = canvas.EncodeMemory(state.SnapshotMemory())
-	return dsl
 }
 
 func buildAgentSessionState(runDSL map[string]any, state *canvas.CanvasState) entity.JSONMap {

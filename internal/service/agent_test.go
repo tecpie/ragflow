@@ -1266,24 +1266,17 @@ func TestCreateAgentSessionDoesNotCopyCanvasDSL(t *testing.T) {
 	}
 }
 
-func TestCreateAgentSessionStoresCallerDSL(t *testing.T) {
+func TestCreateAgentSessionRejectsCallerDSL(t *testing.T) {
 	setupAgentSessionServiceTest(t)
 	createAgentSessionTestCanvas(t, "canvas-1", "user-1")
 
-	ctx := t.Context()
-	session, code, err := NewAgentService().CreateAgentSession(ctx, &CreateAgentSessionRequest{
-		UserID:  "user-1",
+	ctx := serviceTestContext(t, "user-1", "user-1")
+	_, code, err := NewAgentService().CreateAgentSession(ctx, &CreateAgentSessionRequest{
 		AgentID: "canvas-1",
 		DSL:     json.RawMessage(`{"components":{"begin":{"obj":{"component_name":"Begin","params":{}}}},"history":[]}`),
 	})
-	if err != nil {
-		t.Fatalf("CreateAgentSession failed: %v", err)
-	}
-	if code != common.CodeSuccess {
-		t.Fatalf("expected code %d, got %d", common.CodeSuccess, code)
-	}
-	if !sessionDSLHasGraph(session.DSL) {
-		t.Fatalf("caller DSL = %#v, want the supplied graph", session.DSL)
+	if code != common.CodeArgumentError {
+		t.Fatalf("code = %d, err = %v, want argument error", code, err)
 	}
 }
 
