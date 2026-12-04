@@ -478,6 +478,8 @@ export const useSendAgentMessage = ({
     removeAllMessagesExceptFirst,
   ]);
 
+  // Resolves to false when nothing was sent, e.g. while a stream is in
+  // flight, so the caller can tell whether its question reached the list.
   const handlePressEnter = useCallback(
     ({
       exploreSessionId,
@@ -486,7 +488,7 @@ export const useSendAgentMessage = ({
       exploreSessionId?: string;
       enableModelThinking?: boolean;
     } & NextMessageInputOnPressEnterParameter = {}) => {
-      if (trim(value) === '' || !done) return;
+      if (trim(value) === '' || !done) return false;
       const msgBody = buildRequestBody(value);
       if (done) {
         setValue('');
@@ -500,6 +502,7 @@ export const useSendAgentMessage = ({
       setTimeout(() => {
         scrollToBottom();
       }, 100);
+      return true;
     },
     [
       value,
