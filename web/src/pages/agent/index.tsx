@@ -108,7 +108,6 @@ export default function Agent() {
   const { issues } = useCanvasChecklist({
     resourceTenantId: agentDetail?.tenant_id,
     ownerUserId: agentDetail?.user_id || null,
-    canvasID: id,
   });
   const { buildDslData } = useBuildDslData();
   const { saveAgent, loading: savingWidgetSettings } = useSaveAgent(false);

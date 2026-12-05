@@ -189,6 +189,8 @@ const apiEndpoints = {
 
   chatsTranscriptions: `${restAPIv1}/chat/audio/transcription`,
 
+  recentApps: `${restAPIv1}/recent-apps`,
+
   // knowledge base
 
   checkEmbedding: (datasetId: string) =>
