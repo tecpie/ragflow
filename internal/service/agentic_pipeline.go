@@ -220,9 +220,9 @@ func (s *ChatPipelineService) agenticRag(
 			}
 		}
 		docIDs := s.chatMetadataDocIDs(runCtx, chat, lastUserQuestion(messages), chain[0], nil, chatDatasetIDs(chat))
-		modelType := "chat"
+		modelType := entity.ModelTypeChat.String()
 		if info := chain[0].Info(); info != nil && entity.ModelTypeFromStrings(info.ModelTypes).Has(entity.ModelTypeImage2Text) {
-			modelType = "image2text"
+			modelType = entity.ModelTypeImage2Text.String()
 		}
 		runCtx = permission.WithTenantID(runCtx, chat.TenantID)
 		agentMessages, attachmentErr := s.convertMessagesToEino(runCtx, modelType, messages, chatLayoutRecognize(chat))
