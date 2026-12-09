@@ -8,16 +8,14 @@ import (
 	"ragflow/internal/engine/types"
 )
 
-// TestParseOrderByExprSortsStoredID guards that the logical "id" column sorts
-// the stored keyword field and is NOT translated into an Elasticsearch _id
-// sort. Ordering on _id requires indices.id_field_data, which is disabled by
-// default on the bundled Elasticsearch 8.x deployment.
+// TestParseOrderByExprSortsStoredID guards two behaviors of the same id sort:
+// the logical "id" column is not emitted (it is the Elasticsearch _id shim, and
+// ordering on _id needs indices.id_field_data, which is off by default), while
+// an explicit stored id sorts the keyword field. A stored id mixed with another
+// field keeps both.
 func TestParseOrderByExprSortsStoredID(t *testing.T) {
 	idAsc := map[string]interface{}{
 		"id": map[string]interface{}{"order": "asc", "unmapped_type": "keyword"},
-	}
-	idDesc := map[string]interface{}{
-		"id": map[string]interface{}{"order": "desc", "unmapped_type": "keyword"},
 	}
 	cases := []struct {
 		name string
@@ -25,18 +23,30 @@ func TestParseOrderByExprSortsStoredID(t *testing.T) {
 		want []map[string]interface{}
 	}{
 		{
-			name: "asc id sorts the keyword field",
+			name: "logical asc id is not sorted",
 			expr: (&types.OrderByExpr{}).Asc("id"),
+			want: nil,
+		},
+		{
+			name: "logical desc id is not sorted",
+			expr: (&types.OrderByExpr{}).Desc("id"),
+			want: nil,
+		},
+		{
+			name: "stored chunk id is sortable",
+			expr: (&types.OrderByExpr{}).AscStored("id"),
 			want: []map[string]interface{}{idAsc},
 		},
 		{
-			name: "desc id sorts the keyword field",
-			expr: (&types.OrderByExpr{}).Desc("id"),
-			want: []map[string]interface{}{idDesc},
+			name: "logical id mixed with other fields keeps the others",
+			expr: (&types.OrderByExpr{}).Asc("weight_flt").Asc("id"),
+			want: []map[string]interface{}{
+				{"weight_flt": map[string]interface{}{"order": "asc", "unmapped_type": "float"}},
+			},
 		},
 		{
-			name: "id mixed with other fields keeps both",
-			expr: (&types.OrderByExpr{}).Asc("weight_flt").Asc("id"),
+			name: "stored id mixed with other fields keeps both",
+			expr: (&types.OrderByExpr{}).Asc("weight_flt").AscStored("id"),
 			want: []map[string]interface{}{
 				{"weight_flt": map[string]interface{}{"order": "asc", "unmapped_type": "float"}},
 				idAsc,

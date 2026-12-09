@@ -212,9 +212,10 @@ func (s *DocumentService) listDocumentChunks(ctx context.Context, kb *entity.Kno
 	indexName := chunkIndexName(kb.TenantID)
 	chunks := make([]map[string]interface{}, 0)
 	seen := make(map[string]struct{})
-	// chunk_order_int alone is not unique. id is the stored keyword cursor, so a
-	// repeated or missing order does not skip or repeat a row.
-	order := (&enginetypes.OrderByExpr{}).Asc("chunk_order_int").Asc("id")
+	// chunk_order_int alone is not unique. The stored keyword id is the cursor, so a
+	// repeated or missing order does not skip or repeat a row. AscStored sorts that
+	// mapped field; a logical id sort is the Elasticsearch _id shim and is dropped.
+	order := (&enginetypes.OrderByExpr{}).Asc("chunk_order_int").AscStored("id")
 	for offset := 0; offset < reuseParsedMaxChunks; offset += reuseParsedPageSize {
 		result, err := s.docEngine.Search(ctx, &enginetypes.SearchRequest{
 			IndexNames:         []string{indexName},

@@ -156,6 +156,8 @@ const svgIcons = [
   LLMFactory.Sarvam,
   LLMFactory.UncensoredLabs,
   LLMFactory.Lunomi,
+  LLMFactory.RuAPI,
+  LLMFactory.Infer,
 ];
 
 export const LlmIcon = ({
