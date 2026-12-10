@@ -484,8 +484,10 @@ export const useSendAgentMessage = ({
     ({
       exploreSessionId,
       enableModelThinking,
+      beginInputs,
     }: {
       exploreSessionId?: string;
+      beginInputs?: BeginQuery[];
       enableModelThinking?: boolean;
     } & NextMessageInputOnPressEnterParameter = {}) => {
       if (trim(value) === '' || !done) return false;
@@ -495,6 +497,7 @@ export const useSendAgentMessage = ({
         sendMessage({
           message: msgBody,
           exploreSessionId,
+          beginInputs,
           enable_thinking: enableModelThinking,
         });
       }

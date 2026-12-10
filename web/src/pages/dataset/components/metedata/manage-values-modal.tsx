@@ -159,6 +159,7 @@ export const ManageValuesModal = (props: IManageValuesProps) => {
     metaData,
     tempValues,
     valueError,
+    saveError,
     deleteDialogContent,
     handleClearValues,
     handleChange,
@@ -484,6 +485,17 @@ export const ManageValuesModal = (props: IManageValuesProps) => {
               </div>
             </div>
           )}
+        {/* Last line before the footer: a refused save is explained next to
+            Confirm instead of in a toast that disappears. */}
+        {saveError && (
+          <div
+            role="alert"
+            data-testid="metadata-values-error"
+            className="sticky bottom-0 bg-bg-base text-state-error text-sm"
+          >
+            {saveError}
+          </div>
+        )}
         {deleteDialogContent.visible && (
           <ConfirmDeleteDialog
             open={deleteDialogContent.visible}

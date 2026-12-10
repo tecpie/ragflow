@@ -61,37 +61,44 @@ export const RetrievalPartialSchema = {
   document_ids: z.string().optional(),
 };
 
+// A Retrieval node sourcing from datasets must name at least one dataset, and
+// one sourcing from memories must name at least one memory. The backend
+// otherwise rejects the run with a `dataset_ids`/`memory_ids is required`
+// error that only surfaces at runtime. Shared with the Agent-embedded
+// Retrieval tool form, which owns the same fields. Dataset is required only
+// when retrieval_from is explicitly Dataset.
+export function refineRetrievalBindings(
+  data: Record<string, any>,
+  ctx: z.RefinementCtx,
+) {
+  if (
+    data.retrieval_from === RetrievalFrom.Dataset &&
+    (data.dataset_ids ?? []).length === 0
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['dataset_ids'],
+      message: t('flow.retrievalDatasetRequired'),
+    });
+  }
+  if (
+    data.retrieval_from === RetrievalFrom.Memory &&
+    (data.memory_ids ?? []).length === 0
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['memory_ids'],
+      message: t('flow.retrievalMemoryRequired'),
+    });
+  }
+}
+
 export const FormSchema = z
   .object({
     query: z.string().optional(),
     ...RetrievalPartialSchema,
   })
-  .superRefine((data, ctx) => {
-    // A Retrieval node sourcing from datasets must name at least one dataset,
-    // and one sourcing from memories must name at least one memory. The
-    // backend otherwise rejects the run with a `dataset_ids`/`memory_ids is
-    // required` error that only surfaces at runtime.
-    if (
-      data.retrieval_from === RetrievalFrom.Dataset &&
-      (data.dataset_ids ?? []).length === 0
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['dataset_ids'],
-        message: t('flow.retrievalDatasetRequired'),
-      });
-    }
-    if (
-      data.retrieval_from === RetrievalFrom.Memory &&
-      (data.memory_ids ?? []).length === 0
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['memory_ids'],
-        message: t('flow.retrievalMemoryRequired'),
-      });
-    }
-  });
+  .superRefine(refineRetrievalBindings);
 
 export type RetrievalFormSchemaType = z.infer<typeof FormSchema>;
 
@@ -151,9 +158,46 @@ export function DocumentIdsFormField() {
   );
 }
 
+export function RetrievalAdvancedSettings() {
+  const { t } = useTranslation();
+  const form = useFormContext();
+  const resourceTenantId = useResourceTenantId();
+  const hideKnowledgeGraphField = useHideKnowledgeGraphField(form);
+
+  return (
+    <Collapse defaultOpen title={<div>{t('flow.advancedSettings')}</div>}>
+      <section className="space-y-5">
+        <SimilaritySliderFormField
+          similarityWeightName="keywords_similarity_weight"
+          isTooltipShown
+        ></SimilaritySliderFormField>
+        <RerankCandidatesCountFormField></RerankCandidatesCountFormField>
+        <TopNFormField></TopNFormField>
+        {hideKnowledgeGraphField || (
+          <>
+            <RerankFormFields
+              resourceTenantId={resourceTenantId}
+            ></RerankFormFields>
+            <MetadataFilter canReference></MetadataFilter>
+          </>
+        )}
+        {hideKnowledgeGraphField || (
+          <>
+            <CrossLanguageFormField name="cross_languages"></CrossLanguageFormField>
+            <SwitchFormField
+              name="highlight"
+              label={t('flow.highlight')}
+              tooltip={t('flow.highlightTip')}
+            ></SwitchFormField>
+          </>
+        )}
+      </section>
+    </Collapse>
+  );
+}
+
 function RetrievalForm({ node }: INextOperatorForm) {
   const { t } = useTranslation();
-  const resourceTenantId = useResourceTenantId();
 
   const outputList = useMemo(() => {
     return [
@@ -181,8 +225,6 @@ function RetrievalForm({ node }: INextOperatorForm) {
     mode: 'onChange',
   });
 
-  const hideKnowledgeGraphField = useHideKnowledgeGraphField(form);
-
   useWatchFormChange(node?.id, form);
 
   useRevalidateStaleDatasetIds(form, datasetsFetched);
@@ -195,34 +237,7 @@ function RetrievalForm({ node }: INextOperatorForm) {
         </RAGFlowFormItem>
         <DocumentIdsFormField></DocumentIdsFormField>
         <MemoryDatasetForm></MemoryDatasetForm>
-        <Collapse defaultOpen title={<div>{t('flow.advancedSettings')}</div>}>
-          <section className="space-y-5">
-            <SimilaritySliderFormField
-              similarityWeightName="keywords_similarity_weight"
-              isTooltipShown
-            ></SimilaritySliderFormField>
-            <RerankCandidatesCountFormField></RerankCandidatesCountFormField>
-            <TopNFormField></TopNFormField>
-            {hideKnowledgeGraphField || (
-              <>
-                <RerankFormFields
-                  resourceTenantId={resourceTenantId}
-                ></RerankFormFields>
-                <MetadataFilter canReference></MetadataFilter>
-              </>
-            )}
-            {hideKnowledgeGraphField || (
-              <>
-                <CrossLanguageFormField name="cross_languages"></CrossLanguageFormField>
-                <SwitchFormField
-                  name="highlight"
-                  label={t('flow.highlight')}
-                  tooltip={t('flow.highlightTip')}
-                ></SwitchFormField>
-              </>
-            )}
-          </section>
-        </Collapse>
+        <RetrievalAdvancedSettings></RetrievalAdvancedSettings>
         <Output list={outputList}></Output>
       </FormWrapper>
     </Form>

@@ -39,6 +39,7 @@ import (
 	"ragflow/internal/entity"
 	"ragflow/internal/i18n"
 	pipelinepkg "ragflow/internal/ingestion/pipeline"
+	"ragflow/internal/permission"
 	"ragflow/internal/service"
 	"ragflow/internal/service/file"
 
@@ -190,6 +191,11 @@ func (h *AgentHandler) ListAgents(c *gin.Context) {
 			}
 		}
 	}
+	permissionFilter, err := parsePermissionFilter(c)
+	if err != nil {
+		common.RespondError(c, common.CodeArgumentError, err.Error())
+		return
+	}
 	ctx := c.Request.Context()
 
 	result, code, err := h.agentService.ListAgents(
@@ -202,6 +208,7 @@ func (h *AgentHandler) ListAgents(c *gin.Context) {
 		canvasCategory,
 		canvasType,
 		tags,
+		permissionFilter,
 	)
 	if err != nil {
 		common.RespondError(c, code, err.Error())
@@ -541,6 +548,9 @@ func readUserInput(c *gin.Context) (string, error) {
 func (h *AgentHandler) CancelSessionRun(c *gin.Context) {
 	common.StartOperationLog(c, "request_agent_run_cancel")
 	defer common.FinishOperationLog(c)
+	if !requireRoleAction(c, "agent", permission.ActionRead) {
+		return
+	}
 
 	if h.agentService == nil {
 		common.RespondError(c, common.CodeServerError, "agent service unavailable")
@@ -1463,6 +1473,18 @@ func (h *AgentHandler) TestDBConnection(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	if strings.TrimSpace(req.CanvasID) == "" {
+		common.RespondError(c, common.CodeArgumentError, "`canvas_id` is required.")
+		return
+	}
+	if _, err := h.loader.LoadCanvasByID(ctx, req.CanvasID); err != nil {
+		if errors.Is(err, dao.ErrUserCanvasNotFound) {
+			common.RespondError(c, common.CodeOperatingError, canvasNoAccessMessage)
+			return
+		}
+		common.RespondError(c, common.CodeServerError, err.Error())
+		return
+	}
 	code, err := h.agentService.TestDBConnection(ctx, &req)
 	if err != nil {
 		common.RespondError(c, code, err.Error())

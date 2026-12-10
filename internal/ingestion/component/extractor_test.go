@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,9 +35,9 @@ import (
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity"
+	"ragflow/internal/ingestion/component/progress"
 	"ragflow/internal/ingestion/component/schema"
 	"ragflow/internal/tokenizer"
-	"ragflow/internal/ingestion/component/progress"
 )
 
 // stubExtractorChatInvoker is the test seam for the package-level
@@ -804,7 +805,7 @@ func TestExtractorComponent_runDocumentMetadata_DegradesGracefully(t *testing.T)
 // produce a single metadata LLM call and share the same metadata map.
 func TestExtractorComponent_runDocumentMetadata_OnceForNChunks(t *testing.T) {
 	stub := withStubChatInvoker(t, stubResponse{Content: `{"people":["关羽","张辽","刘备"]}`})
-	c := newMetadataExtractor(common.MetadataFieldDef{Key: "people", Type: "string"})
+	c := newMetadataExtractor(common.MetadataFieldDef{Key: "people", Type: "list"})
 	ck1 := map[string]any{"text": "chunk one"}
 	ck2 := map[string]any{"text": "chunk two"}
 	ck3 := map[string]any{"text": "chunk three"}
@@ -850,7 +851,7 @@ func TestExtractorComponent_runDocumentMetadata_OnceForNChunks(t *testing.T) {
 // common.SplitCombinedMetadataValues.
 func TestExtractorComponent_runDocumentMetadata_CombinedValueSplit(t *testing.T) {
 	withStubChatInvoker(t, stubResponse{Content: `{"people":["关羽、张辽、刘备"]}`})
-	c := newMetadataExtractor(common.MetadataFieldDef{Key: "people", Type: "string"})
+	c := newMetadataExtractor(common.MetadataFieldDef{Key: "people", Type: "list"})
 	ck := map[string]any{"text": "chunk text"}
 	if err := c.runDocumentMetadata(t.Context(), nil, extractorInputs{llmID: "m", chunks: []map[string]any{ck}}, progress.Window{}); err != nil {
 		t.Fatalf("runDocumentMetadata: %v", err)
@@ -876,6 +877,52 @@ func TestExtractorComponent_runDocumentMetadata_CombinedValueSplit(t *testing.T)
 		if !want[p] {
 			t.Errorf("unexpected %q", p)
 		}
+	}
+}
+
+// TestCoerceMetadataToDeclaredTypes covers the type contract applied to what the
+// model returned: a list field takes a bare scalar, a number field parses a
+// numeric string, and a string field folds a list into one value.
+func TestCoerceMetadataToDeclaredTypes(t *testing.T) {
+	fields := []common.MetadataFieldDef{
+		{Key: "tags", Type: "list"},
+		{Key: "year", Type: "number"},
+		{Key: "author", Type: "string"},
+		{Key: "untyped"},
+	}
+	parsed := map[string]any{
+		"tags":    "solo",
+		"year":    "2024",
+		"author":  []any{"alice", "bob"},
+		"untyped": "kept",
+	}
+
+	got := coerceMetadataToDeclaredTypes(t.Context(), "", parsed, fields)
+
+	want := map[string]any{
+		"tags":    []any{"solo"},
+		"year":    int64(2024),
+		"author":  "alice, bob",
+		"untyped": "kept",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("coerceMetadataToDeclaredTypes = %#v, want %#v", got, want)
+	}
+}
+
+func TestCoerceMetadataToDeclaredTypesDropsUnrepresentableValues(t *testing.T) {
+	fields := []common.MetadataFieldDef{{Key: "year", Type: "number"}}
+	got := coerceMetadataToDeclaredTypes(t.Context(), "", map[string]any{"year": "many"}, fields)
+	if len(got) != 0 {
+		t.Fatalf("coerceMetadataToDeclaredTypes = %#v, want the value dropped", got)
+	}
+}
+
+func TestCoerceMetadataToDeclaredTypesWithoutTypesIsANoOp(t *testing.T) {
+	parsed := map[string]any{"year": "2024"}
+	got := coerceMetadataToDeclaredTypes(t.Context(), "", parsed, []common.MetadataFieldDef{{Key: "year"}})
+	if !reflect.DeepEqual(got, parsed) {
+		t.Fatalf("coerceMetadataToDeclaredTypes = %#v, want %#v", got, parsed)
 	}
 }
 
