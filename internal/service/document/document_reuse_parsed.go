@@ -845,10 +845,6 @@ func imageKeyFromSourceKB(sourceKBID, imgID string) (bucket, key string, ok bool
 	return sourceKBID, imgID[len(prefix):], true
 }
 
-func chunkIndexName(tenantID string) string {
-	return "ragflow_" + tenantID
-}
-
 func documentName(doc *entity.Document) string {
 	if doc == nil || doc.Name == nil {
 		return ""

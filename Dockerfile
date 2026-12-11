@@ -16,12 +16,8 @@ FROM registry.cn-hangzhou.aliyuncs.com/tecpie/ubuntu:24.04 AS base
 USER root
 SHELL ["/bin/bash", "-c"]
 
-ARG NEED_MIRROR=0
-
-#Optional parameter
-#If set NEED_MIRROR=1, and set GITEE_TOKEN="xxxxx" , donwload source from gitee.
-#If don't set GITEE_TOKEN , download from github
-ARG GITEE_TOKEN
+# NEED_MIRROR=1 selects the apt mirror.
+ARG NEED_MIRROR=1
 
 WORKDIR /ragflow
 
@@ -94,7 +90,15 @@ RUN --mount=type=bind,from=infiniflow/ragflow_deps:latest,source=/NotoSansCJKsc-
     cp /tmp/NotoSansCJKsc-VF.ttf /usr/local/share/fonts/truetype/noto/NotoSansCJKsc-VF.ttf
 
 # Setup apt
-RUN if [ "$NEED_MIRROR" == "1" ]; then \
+#
+# The package indexes and the downloaded .deb files live in cache mounts, so the
+# later apt steps in this stage reuse them instead of fetching them again. Because
+# both directories are cache mounts, nothing from them is committed to the image
+# and no cleanup is needed at the end of a step; an `apt-get clean` would empty the
+# archives cache and defeat the reuse.
+RUN --mount=type=cache,id=ragflow_apt,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=ragflow_apt_lists,target=/var/lib/apt/lists,sharing=locked \
+    if [ "$NEED_MIRROR" == "1" ]; then \
         # CI runners may inject a proxy whose TLS certificate is not trusted inside
         # the fresh Ubuntu base image yet. Keep the Ubuntu mirror on HTTP here so
         # the mirror switch remains usable before the full CA store is available.
@@ -106,37 +110,12 @@ RUN if [ "$NEED_MIRROR" == "1" ]; then \
     chmod 1777 /tmp && \
     apt update && \
     apt --no-install-recommends install -y ca-certificates curl vim unzip iproute2 fonts-dejavu fonts-crosextra-carlito fonts-liberation fontconfig && \
-    fc-cache -f && \
-    rm -rf /var/lib/apt/lists/* && apt-get clean
-
-# Download resource from GitHub to /usr/share/infinity
-# Ship only the directories required by the runtime tokenizer:
-#   rag     - base analyzer dictionaries (mandatory)
-#   opencc  - Traditional/Simplified Chinese conversion
-#   wordnet - WordNet resources
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends git && \
-    mkdir -p /usr/share/infinity/resource && \
-    if [ "$NEED_MIRROR" == "1" ]; then \
-        GITEE_TOKEN=$(cat /run/secrets/gitee_token 2>/dev/null || echo "$GITEE_TOKEN"); \
-        if [ -n "$GITEE_TOKEN" ]; then \
-            git clone --depth 1 --single-branch "https://oauth2:${GITEE_TOKEN}@gitee.com/infiniflow/resource" /tmp/resource; \
-        else \
-            git clone --depth 1 --single-branch https://gitee.com/infiniflow/resource.git /tmp/resource; \
-        fi; \
-    else \
-        git clone --depth 1 --single-branch https://github.com/infiniflow/resource.git /tmp/resource; \
-    fi && \
-    for d in rag opencc wordnet; do \
-        cp -r "/tmp/resource/$d" /usr/share/infinity/resource/; \
-    done && \
-    rm -rf /tmp/resource && \
-    apt-get purge -y git && \
-    apt-get autoremove -y && \
-    rm -rf /var/lib/apt/lists/* && apt-get clean
+    fc-cache -f
 
 ARG NGINX_VERSION=1.31.10-1~noble
-RUN apt -o Acquire::Retries=5 update && \
+RUN --mount=type=cache,id=ragflow_apt,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=ragflow_apt_lists,target=/var/lib/apt/lists,sharing=locked \
+    apt -o Acquire::Retries=5 update && \
     apt -o Acquire::Retries=5 install -y --no-install-recommends gnupg && \
     mkdir -p /etc/apt/keyrings && \
     curl --retry 5 --retry-delay 2 --retry-all-errors -fsSL https://nginx.org/keys/nginx_signing.key | gpg --dearmor -o /etc/apt/keyrings/nginx-archive-keyring.gpg && \
@@ -145,8 +124,7 @@ RUN apt -o Acquire::Retries=5 update && \
     apt -o Acquire::Retries=5 install -y --no-install-recommends nginx=${NGINX_VERSION} && \
     apt-mark hold nginx && \
     apt-get purge -y gnupg && \
-    apt-get autoremove -y && \
-    rm -rf /var/lib/apt/lists/* && apt-get clean
+    apt-get autoremove -y
 
 
 # ── web-builder stage ──
@@ -255,31 +233,12 @@ ARG ORT_VERSION=1.29.0
 # falling back to downloading the native archives from GitHub.
 ARG NATIVE_LIBS_REQUIRED=0
 
-RUN git config --global safe.directory "*" && \
-    cd /ragflow && ./build.sh --cpp
-
-# github_action_runner pins tuna (403 here) and may ship a non-writable /tmp
-# that breaks apt-key. Fix /tmp, drop broken llvm mirror, switch ubuntu to
-# aliyun, preinstall libpcre2-dev so build.sh --go does not apt-get at link time.
-RUN set -eux; \
-    chmod 1777 /tmp; \
-    find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) -print0 \
-      | xargs -0 -r grep -l -E 'llvm-apt|llvm-toolchain' \
-      | xargs -r rm -f; \
-    find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) -print0 \
-      | xargs -0 -r sed -i \
-        -e 's|mirrors.tuna.tsinghua.edu.cn|mirrors.aliyun.com|g' \
-        -e 's|mirrors.ustc.edu.cn|mirrors.aliyun.com|g'; \
-    apt-get update && \
-    apt-get install -y --no-install-recommends libpcre2-dev && \
-    rm -rf /var/lib/apt/lists/*
-
 # type=bind is read-only by default, but a partial cache is fine: build.sh fills
 # any missing version-keyed archive via its controlled auto-download into
 # RAGFLOW_NATIVE_LIBS_DIR. rw lets that downloader complete the cache inside
 # this RUN. Writes are discarded when the RUN finishes and never enter the image
 # layer; the named context is a copy of the host dir, so the runner's cache is
-# unaffected. Only /ragflow/bin is copied into the production stage.
+# unaffected. Copy the dictionaries out while this cache mount is available.
 RUN --mount=type=cache,id=ragflow_gomod,target=/root/.cache/gomod,sharing=locked \
     --mount=type=cache,id=ragflow_gobuild,target=/root/.cache/gobuild \
     --mount=type=bind,from=native-libs,target=/ragflow/.native-libs,rw \
@@ -299,7 +258,9 @@ RUN --mount=type=cache,id=ragflow_gomod,target=/root/.cache/gomod,sharing=locked
     else \
       export RAGFLOW_NATIVE_LIBS_DIR=/root/ragflow-native-libs; \
     fi; \
-    ./build.sh --go
+    ./build.sh --go; \
+    mkdir -p /ragflow/analyzer-resource; \
+    cp -aL bin/resource/{rag,opencc,wordnet} /ragflow/analyzer-resource/
 
 
 ##### production stage
@@ -310,6 +271,7 @@ WORKDIR /ragflow
 
 # Copy the compiled Go backend binaries (set exec bits at copy time to avoid a redundant chmod layer)
 COPY --from=go-builder --chmod=755 /ragflow/bin/ragflow_server /ragflow/bin/ragflow_server
+COPY --from=go-builder /ragflow/analyzer-resource /usr/share/infinity/resource
 
 ENV PYTHONPATH=/ragflow/
 

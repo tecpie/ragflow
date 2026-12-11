@@ -821,6 +821,11 @@ func autoMigrateModels() []interface{} {
 		&entity.KnowledgeCompileBacklog{},
 		&entity.KnowledgeCompileInflight{},
 		&entity.WikiDocumentDirty{},
+		// The write intents (metadata, projection, blob) are enterprise tables:
+		// they exist to repair a change that straddles the metadata database and
+		// something without a transaction, which only that edition records. The
+		// community build compiles the same paths but opens no intent, so it
+		// carries neither the tables nor their sweeps.
 		// Knowledge-compile compilation templates and their groups. The Go
 		// KnowledgeCompilerComponent resolves a compilation_template (or group)
 		// from these tables at runtime, so the Go side must guarantee they exist.
@@ -835,6 +840,9 @@ func autoMigrateModels() []interface{} {
 	dataModels = append(dataModels, chunkVersionDataModelsEE()...)
 	dataModels = append(dataModels, fileCommitDataModelsEE()...)
 	dataModels = append(dataModels, datasetVersionDataModelsEE()...)
+	// The enterprise write-intent tables (metadata, projection, blob). The
+	// community build returns none here, and its paths open no intent.
+	dataModels = append(dataModels, intentDataModelsEE()...)
 	return dataModels
 }
 
