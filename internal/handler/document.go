@@ -40,6 +40,7 @@ import (
 	"go.uber.org/zap"
 
 	"ragflow/internal/dao"
+	"ragflow/internal/engine"
 	"ragflow/internal/service"
 	"ragflow/internal/service/billing"
 	"ragflow/internal/service/dataset"
@@ -862,6 +863,24 @@ func (h *DocumentHandler) applyDocumentMetadataFilter(c *gin.Context, opts dao.D
 	}
 
 	ctx := c.Request.Context()
+	if opts.DocIDFilterApplied && len(opts.DocIDs) == 0 {
+		return opts, ""
+	}
+	// return_empty_metadata needs every document that has no metadata, which the
+	// index push-down cannot express. Every other list filter asks for documents
+	// that match, so ask the metadata index for those IDs and let the paged SQL
+	// apply keyword/status. A nil engine or an unsupported operator falls back
+	// to loading the dataset metadata and filtering in memory.
+	if !returnEmptyMetadata {
+		if ids, ok := pushdownDocumentMetadataIDs(ctx, opts.KbID, metadata, conditionInput); ok {
+			if opts.DocIDFilterApplied {
+				ids = intersectDocIDLists(ids, opts.DocIDs)
+			}
+			opts.DocIDs = ids
+			opts.DocIDFilterApplied = true
+			return opts, ""
+		}
+	}
 
 	candidateIDs, err := h.documentService.ListDocumentIDsByDatasetIDWithOptions(ctx, opts)
 	if err != nil {
@@ -931,6 +950,118 @@ func (h *DocumentHandler) applyDocumentMetadataFilter(c *gin.Context, opts dao.D
 	opts.DocIDs = filteredIDs
 	opts.DocIDFilterApplied = true
 	return opts, ""
+}
+
+// pushdownDocumentMetadataIDs asks the doc-metadata index for matching document
+// IDs. ok is false when push-down is unavailable, so the caller keeps the
+// in-memory filter. An empty slice with ok true means nothing matches.
+func pushdownDocumentMetadataIDs(ctx context.Context, kbID string, metadata map[string][]string, condition *common.MetaFilterInput) ([]string, bool) {
+	docEngine := engine.Get()
+	if docEngine == nil || dao.DB == nil || kbID == "" {
+		return nil, false
+	}
+	var matched [][]string
+	if len(metadata) > 0 {
+		filters, empty := metadataFiltersFromQuery(metadata)
+		if empty {
+			return []string{}, true
+		}
+		if filters == nil {
+			return nil, false
+		}
+		ids := docEngine.FilterDocIdsByMetaPushdown(ctx, dao.DB, []string{kbID}, filters, "and")
+		if ids == nil {
+			return nil, false
+		}
+		matched = append(matched, ids)
+	}
+	if condition != nil && len(condition.Conditions) > 0 {
+		filters := make([]map[string]interface{}, len(condition.Conditions))
+		for i, item := range condition.Conditions {
+			filters[i] = map[string]interface{}{
+				"key":   item.Key,
+				"op":    item.Operator,
+				"value": item.Value,
+			}
+		}
+		logic := condition.Logic
+		if logic == "" {
+			logic = "and"
+		}
+		ids := docEngine.FilterDocIdsByMetaPushdown(ctx, dao.DB, []string{kbID}, filters, logic)
+		if ids == nil {
+			return nil, false
+		}
+		matched = append(matched, ids)
+	}
+	if len(matched) == 0 {
+		return nil, false
+	}
+	ids := matched[0]
+	for _, next := range matched[1:] {
+		ids = intersectDocIDLists(ids, next)
+	}
+	return ids, true
+}
+
+// metadataFiltersFromQuery turns exact metadata[key]=value query params into
+// push-down filters. Values of one key are alternatives; keys are combined
+// with AND by the caller. empty is true when a key has no usable value, which
+// matches nothing.
+func metadataFiltersFromQuery(metadata map[string][]string) ([]map[string]interface{}, bool) {
+	filters := make([]map[string]interface{}, 0, len(metadata))
+	for key, values := range metadata {
+		if strings.TrimSpace(key) == "" {
+			return nil, false
+		}
+		cleaned := make([]interface{}, 0, len(values))
+		for _, value := range values {
+			if strings.TrimSpace(value) == "" {
+				continue
+			}
+			cleaned = append(cleaned, value)
+		}
+		if len(cleaned) == 0 {
+			return nil, true
+		}
+		if len(cleaned) == 1 {
+			filters = append(filters, map[string]interface{}{
+				"key":   key,
+				"op":    "=",
+				"value": cleaned[0],
+			})
+			continue
+		}
+		filters = append(filters, map[string]interface{}{
+			"key":   key,
+			"op":    "in",
+			"value": cleaned,
+		})
+	}
+	if len(filters) == 0 {
+		return nil, false
+	}
+	return filters, false
+}
+
+func intersectDocIDLists(left, right []string) []string {
+	if len(left) == 0 || len(right) == 0 {
+		return []string{}
+	}
+	allowed := stringSet(right)
+	seen := make(map[string]struct{}, len(left))
+	out := make([]string, 0, len(left))
+	for _, id := range left {
+		if !allowed[id] {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
 }
 
 func toMetaData(metadataByKey map[string]interface{}) common.MetaData {
