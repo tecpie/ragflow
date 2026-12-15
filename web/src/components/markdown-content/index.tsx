@@ -131,8 +131,10 @@ const MarkdownContent = ({
   clickDocumentButton,
   content,
   loading,
+  structured = false,
   disableMath = false,
 }: {
+  structured?: boolean;
   content: string;
   loading: boolean;
   reference: IReference;
@@ -152,12 +154,19 @@ const MarkdownContent = ({
     const safeContent = escapeUnmatchedAngleBrackets(content);
 
     let text = DOMPurify.sanitize(safeContent, {
-      ADD_TAGS: ['think', 'section', 'details', 'summary', 'retrieving', 'tool_call', 'pre'],
+      ADD_TAGS: [
+        'think',
+        'section',
+        'details',
+        'summary',
+        'retrieving',
+        'tool_call',
+        'pre',
+      ],
       ADD_ATTR: ['class'],
     });
 
-    // let text = content;
-    if (text === '' && loading) {
+    if (text === '' && loading && !structured) {
       text = t('chat.searching');
     }
     const nextText = replaceTextByOldReg(text);
@@ -166,15 +175,24 @@ const MarkdownContent = ({
       : t('chat.thought');
     return unescapeAngleBrackets(
       pipe(
-        (value: string) => replaceThinkToSection(value, thinkSummary),
-        replaceRetrievingToSection,
-        replaceToolCallToSection,
+        (value: string) =>
+          structured
+            ? replaceToolCallToSection(value)
+            : replaceToolCallToSection(
+                replaceRetrievingToSection(
+                  replaceThinkToSection(value, thinkSummary),
+                ),
+              ),
         preprocessLaTeX,
+        (value: string) =>
+          structured
+            ? value.replace(/<(\/?(?:think|retrieving))>/gi, '&lt;$1&gt;')
+            : value,
         // Entity decoding can expose a line-leading > after the first escape.
         escapeUnmatchedAngleBrackets,
       )(nextText),
     );
-  }, [content, loading, t]);
+  }, [content, loading, structured, t]);
 
   const documentIds = useMemo(() => {
     const docAggs = reference?.doc_aggs;

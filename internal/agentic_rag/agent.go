@@ -132,6 +132,8 @@ type Input struct {
 	// OnDelta, when non-nil, receives each incremental (content, reasoning)
 	// delta as it streams. When nil, deltas fall back to runtime.EmitAgentMessage.
 	OnDelta func(contentDelta, thinkingDelta string)
+	// OnTool receives tool identity and outcome, never the retrieved content.
+	OnTool func(id, name, status string)
 	// ToolCallCounts, when non-nil, is filled with the number of times each tool
 	// was invoked during this agent turn, keyed by tool name. Tools never called
 	// are omitted. Useful for per-question usage accounting.
@@ -999,7 +1001,7 @@ func Run(ctx context.Context, in Input) (string, error) {
 	for _, msg := range runMessages {
 		inputMessageIDs[adk.GetMessageID(msg)] = true
 	}
-	final, evidence, runErr := consumeAgentEvents(ctx, iter, in.OnDelta, in.ToolCallCounts, in.ToolCallErrors, in.ToolErrorSamples)
+	final, evidence, runErr := consumeAgentEvents(ctx, iter, in)
 	if runErr != nil {
 		runErr = fmt.Errorf("agentic research failed: %w", withCancellationCause(ctx, runErr))
 	}
@@ -1054,7 +1056,12 @@ func Run(ctx context.Context, in Input) (string, error) {
 		if !synthModel.StreamingDisabled() {
 			synthTimeout = max(finalizeTimeout, finalizeMaxTimeout)
 		}
-		synthCtx, synthCancel := context.WithTimeoutCause(context.WithoutCancel(ctx), synthTimeout, fmt.Errorf("final answer synthesis timed out after %s", synthTimeout))
+		recovery, stopRecovery := recoveryContext(ctx)
+		defer stopRecovery()
+		if recovery.Err() != nil {
+			return "", recovery.Err()
+		}
+		synthCtx, synthCancel := context.WithTimeoutCause(recovery, synthTimeout, fmt.Errorf("final answer synthesis timed out after %s", synthTimeout))
 		defer synthCancel()
 		synthCtx = tokenizer.WithUsagePhase(synthCtx, "synth")
 		synthMessages := in.Messages
@@ -1110,10 +1117,7 @@ func withCancellationCause(ctx context.Context, err error) error {
 func consumeAgentEvents(
 	ctx context.Context,
 	iter *adk.AsyncIterator[*adk.AgentEvent],
-	onDelta func(contentDelta, thinkingDelta string),
-	toolCallCounts map[string]int,
-	toolCallErrors map[string]int,
-	toolErrorSamples map[string]string,
+	in Input,
 ) (string, string, error) {
 	var final string
 	var evidence strings.Builder
@@ -1124,6 +1128,20 @@ func consumeAgentEvents(
 	// pendingToolCalls keeps the assistant tool_call args so a later tool-result
 	// event can be rendered as a <tool_call> card (same markup as the Agent canvas).
 	pendingToolCalls := make(map[string]schema.ToolCall)
+	noteCall := func(id, name string) {
+		if id != "" {
+			if _, seen := toolNames[id]; seen {
+				return
+			}
+			toolNames[id] = name
+		}
+		if in.ToolCallCounts != nil && name != "" {
+			in.ToolCallCounts[name]++
+		}
+		if in.OnTool != nil {
+			in.OnTool(id, name, "running")
+		}
+	}
 	// Everything the agent says goes out LIVE, but on the THINKING channel.
 	// A ReAct turn emits many messages and any of them can already be a
 	// complete deliverable (Candidate Matrix + Reasoning Chain + Final Answer)
@@ -1139,7 +1157,7 @@ func consumeAgentEvents(
 	// <tool_call>…</tool_call> so the chat UI can render ToolCallSection cards
 	// (knowledge retrieval etc.) the same way the Agent canvas does.
 	live := func(content, reasoning string) {
-		emit(ctx, onDelta, "", content+reasoning)
+		emit(ctx, in.OnDelta, "", content+reasoning)
 	}
 	// chargeSpent bills the run's budget for the tokens spent since the last
 	// call, counted from the same RunUsage the final SSE reports — so the
@@ -1194,16 +1212,25 @@ func consumeAgentEvents(
 				// run stats (severity="warn" partials stay visible to the
 				// model but don't count as outages). One sample per tool is
 				// kept — the first root cause seen, truncated.
-				if strings.Contains(content, toolErrorMarker) && strings.Contains(content, `severity="error"`) {
-					if name := toolNames[mo.Message.ToolCallID]; name != "" && toolCallErrors != nil {
-						toolCallErrors[name]++
-						if toolErrorSamples != nil {
-							if _, ok := toolErrorSamples[name]; !ok {
-								toolErrorSamples[name] = content
+				failed := strings.Contains(content, toolErrorMarker) && strings.Contains(content, `severity="error"`)
+				if in.OnTool != nil && mo.Role == schema.Tool {
+					status := "completed"
+					if failed {
+						status = "failed"
+					}
+					in.OnTool(mo.Message.ToolCallID, toolNames[mo.Message.ToolCallID], status)
+				}
+				if failed {
+					if name := toolNames[mo.Message.ToolCallID]; name != "" && in.ToolCallErrors != nil {
+						in.ToolCallErrors[name]++
+						if in.ToolErrorSamples != nil {
+							if _, ok := in.ToolErrorSamples[name]; !ok {
+								in.ToolErrorSamples[name] = content
 							}
 						}
 					}
 				}
+				delete(toolNames, mo.Message.ToolCallID)
 				if trimmed := strings.TrimSpace(content); trimmed != "" {
 					if evidence.Len() > 0 {
 						evidence.WriteString("\n\n")
@@ -1211,7 +1238,7 @@ func consumeAgentEvents(
 					evidence.WriteString(truncateForLog(trimmed, 4000))
 				}
 				if mo.Role == schema.Tool {
-					emit(ctx, onDelta, formatAgenticToolCall(mo.Message, pendingToolCalls), "")
+					emit(ctx, in.OnDelta, formatAgenticToolCall(mo.Message, pendingToolCalls), "")
 					if mo.Message.ToolCallID != "" {
 						delete(pendingToolCalls, mo.Message.ToolCallID)
 					}
@@ -1227,17 +1254,14 @@ func consumeAgentEvents(
 				tc := &mo.Message.ToolCalls[i]
 				name := tc.Function.Name
 				if tc.ID != "" {
-					toolNames[tc.ID] = name
 					pendingToolCalls[tc.ID] = *tc
 				}
+				noteCall(tc.ID, name)
 				common.DebugCtx(ctx, "agentic_rag: tool call",
 					zap.String("tool", name),
 					zap.String("tool_call_id", tc.ID),
 					zap.String("args", tc.Function.Arguments),
 				)
-				if toolCallCounts != nil && name != "" {
-					toolCallCounts[name]++
-				}
 			}
 		}
 		if mo.IsStreaming {
@@ -1262,23 +1286,25 @@ func consumeAgentEvents(
 					break // io.EOF marks normal end of the stream.
 				}
 				live(chunk.Content, chunk.ReasoningContent)
+				// Report named calls as their arguments start arriving. noteCall
+				// deduplicates the same ID when the full message is assembled.
+				for _, call := range chunk.ToolCalls {
+					if call.ID != "" && call.Function.Name != "" && call.Function.Arguments != "" {
+						noteCall(call.ID, call.Function.Name)
+					}
+				}
 				chunks = append(chunks, chunk)
 			}
 			mo.MessageStream.Close()
 			merged := mergeStreamedAssistant(chunks)
-			// Streaming providers put tool-call deltas on the chunks rather
-			// than on mo.Message. Count the assembled calls once, after the
-			// deltas have been merged by index.
+			// Calls with fragmented IDs or names first become identifiable here.
 			for i := range merged.ToolCalls {
 				tc := &merged.ToolCalls[i]
 				name := tc.Function.Name
 				if tc.ID != "" {
-					toolNames[tc.ID] = name
 					pendingToolCalls[tc.ID] = *tc
 				}
-				if toolCallCounts != nil && name != "" {
-					toolCallCounts[name]++
-				}
+				noteCall(tc.ID, name)
 			}
 			final = merged.Content
 			continue
