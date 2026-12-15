@@ -34,7 +34,11 @@ type SyncerConfig struct {
 }
 
 func (c *Config) ParseSyncerConfig(v *viper.Viper) error {
-	// Default Syncer config
+	// Default Syncer config. A file_syncer block that only sets concurrency
+	// (the debug template) must still bind the documented endpoint; port 0
+	// remains the explicit disable.
+	c.syncer.Host = "0.0.0.0"
+	c.syncer.Port = 9384
 	c.syncer.MaxConcurrentSyncs = 5
 
 	if !v.IsSet("file_syncer") {

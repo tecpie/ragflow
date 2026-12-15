@@ -73,12 +73,17 @@ func (dao *IngestionTaskLogDAO) LatestEventsByPipelineLogIDs(ctx context.Context
 	if len(pipelineLogIDs) == 0 {
 		return map[string]*entity.IngestionTaskLog{}, nil
 	}
+	// Join the grouped max id. `id IN (SELECT MAX(id) ...)` makes MySQL scan
+	// the whole event index (hundreds of thousands of rows) before it notices
+	// the subquery returned one id.
 	latestIDs := db.WithContext(ctx).Model(&entity.IngestionTaskLog{}).
-		Select("MAX(id)").
+		Select("MAX(id) AS id").
 		Where("pipeline_log_id IN ?", pipelineLogIDs).
 		Group("pipeline_log_id")
 	var events []*entity.IngestionTaskLog
-	if err := db.WithContext(ctx).Where("id IN (?)", latestIDs).Find(&events).Error; err != nil {
+	if err := db.WithContext(ctx).Model(&entity.IngestionTaskLog{}).
+		Joins("JOIN (?) AS latest ON latest.id = ingestion_task_log.id", latestIDs).
+		Find(&events).Error; err != nil {
 		return nil, err
 	}
 	result := make(map[string]*entity.IngestionTaskLog, len(events))

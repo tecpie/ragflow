@@ -489,8 +489,11 @@ func runServer(ctx context.Context, _ context.CancelFunc, arguments *bootstrap.S
 func standaloneRun(ctx context.Context, cancel context.CancelFunc, arguments *bootstrap.ServerArgs, services *bootstrap.AgentServices) error {
 	runCtx, failCause := context.WithCancelCause(ctx)
 	fail := func(err error) {
+		if err != nil {
+			common.Error("standalone service failed", err)
+			failCause(err)
+		}
 		cancel()
-		failCause(err)
 	}
 	defer fail(nil)
 

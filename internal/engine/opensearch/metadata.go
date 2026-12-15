@@ -690,6 +690,15 @@ func (e *Engine) FilterDocIdsByMetaPushdown(ctx context.Context, sqlDB *gorm.DB,
 		indexNames = append(indexNames, indexName)
 	}
 
+	// A boolean meta field has no .keyword sub-field. Leaving "true" as a
+	// string makes the term query miss every document.
+	boolFields, err := e.booleanMetadataFields(ctx, indexNames)
+	if err != nil {
+		common.Warn("FilterDocIdsByMetaPushdown: metadata mapping unavailable, falling back", zap.Error(err))
+		return nil
+	}
+	conditions = metafilter.RewriteBooleanValues(conditions, boolFields)
+
 	// Build the filter query using the full meta_filter logic
 	queryBody, err := metafilter.BuildMetaFilterQuery(conditions, logic, kbIDs)
 	if err != nil {
@@ -755,6 +764,28 @@ func (e *Engine) FilterDocIdsByMetaPushdown(ctx context.Context, sqlDB *gorm.DB,
 	}
 
 	return docIDs
+}
+
+// booleanMetadataFields returns meta_fields keys mapped as boolean.
+func (e *Engine) booleanMetadataFields(ctx context.Context, indexNames []string) (map[string]bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/"+strings.Join(indexNames, ",")+"/_mapping", nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := e.client.Perform(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		body, _ := io.ReadAll(res.Body)
+		return nil, fmt.Errorf("metadata mapping %s: %s", res.Status, string(body))
+	}
+	var mapping map[string]interface{}
+	if err := json.NewDecoder(res.Body).Decode(&mapping); err != nil {
+		return nil, err
+	}
+	return metafilter.BooleanKeysFromMapping(mapping), nil
 }
 
 // docMetaTypedFieldsBody pins numeric metadata fields on indices that predate
