@@ -588,8 +588,22 @@ func collectVisionEnhanceTargets(items []parser.DocItem, tableVisionOn, signatur
 			add(i, kind)
 			continue
 		}
+		if entity.MediaRefFromAny(item["media_ref"]) != nil {
+			kind := visionKindFigure
+			if kd == "table" {
+				if !tableVisionOn {
+					continue
+				}
+				kind = visionKindTable
+			}
+			add(i, kind)
+			continue
+		}
 		switch kd {
 		case "image", "seal":
+			if item["media_omitted"] == true {
+				continue
+			}
 			if parser.HasPDFCropRegion(item) {
 				add(i, visionKindFigure)
 			}
