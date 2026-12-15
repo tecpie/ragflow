@@ -18,7 +18,13 @@ package models
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -77,5 +83,94 @@ func TestHandleStreamingResponseTruncatedStream(t *testing.T) {
 	)
 	if err == nil || !strings.Contains(err.Error(), "stream ended before [DONE] or finish_reason") {
 		t.Fatalf("expected truncation error, got %v", err)
+	}
+}
+
+func TestChatResponseToolDeltasAndFinishReason(t *testing.T) {
+	stream := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"lookup","arguments":"{"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}}]}
+
+data: {"choices":[{"finish_reason":"length"}]}
+
+`
+	var fragments []string
+	cfg := &ChatConfig{OnToolCallDelta: func(calls []any) error {
+		fn := calls[0].(map[string]any)["function"].(map[string]any)
+		fragments = append(fragments, fn["arguments"].(string))
+		return nil
+	}}
+	err := HandleStreamingResponse(strings.NewReader(stream), nil, cfg, OpenAIParserConfig, func(content, reasoning *string) error {
+		if content == nil || *content != "[DONE]" || len(fragments) != 2 {
+			t.Fatalf("unexpected sender call: %v, fragments=%q", content, fragments)
+		}
+		return nil
+	})
+	if err != nil || cfg.FinishReason != "length" || strings.Join(fragments, "|") != "{|}" {
+		t.Fatalf("err=%v finish=%s fragments=%q", err, cfg.FinishReason, fragments)
+	}
+	if cfg.ToolCallsResult == nil || (*cfg.ToolCallsResult)[0]["function"].(map[string]any)["arguments"] != "{}" {
+		t.Fatalf("accumulated calls: %v", cfg.ToolCallsResult)
+	}
+
+	disconnected := errors.New("disconnected")
+	cfg.OnToolCallDelta = func([]any) error { return disconnected }
+	err = HandleStreamingResponse(strings.NewReader(stream), nil, cfg, OpenAIParserConfig, func(*string, *string) error {
+		t.Fatal("wrote after client disconnect")
+		return nil
+	})
+	if !errors.Is(err, disconnected) {
+		t.Fatalf("expected sender error, got %v", err)
+	}
+}
+
+func TestChatResponseDriverTools(t *testing.T) {
+	messages := []Message{
+		{Role: "system", Content: "rules"},
+		{Role: "user", Content: []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,AA=="}}}},
+		{Role: "assistant", ToolCalls: []map[string]any{{"id": "old", "type": "function", "function": map[string]any{"name": "lookup", "arguments": "{}"}}}},
+		{Role: "tool", ToolCallID: "old", Content: "previous result"},
+	}
+	choice := map[string]any{"type": "function", "function": map[string]any{"name": "lookup"}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []Message      `json:"messages"`
+			Choice   map[string]any `json:"tool_choice"`
+			Stream   bool           `json:"stream"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if !reflect.DeepEqual(req.Messages, messages) || !reflect.DeepEqual(req.Choice, choice) {
+			t.Errorf("driver lost history or tool choice: %+v", req)
+		}
+		if req.Stream {
+			fmt.Fprintln(w, `data: {"choices":[{"delta":{"reasoning_content":"why","content":"answer"},"finish_reason":"stop"}]}`)
+			fmt.Fprint(w, "\ndata: [DONE]\n\n")
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_a","type":"function","function":{"name":"lookup","arguments":"{}"}}]}}]}`)
+	}))
+	defer srv.Close()
+	driver := NewGPUStackModel(nil, URLSuffix{Chat: "chat/completions"})
+	model := NewChatModel(driver, new("test-model"), &APIConfig{BaseURL: &srv.URL})
+	cfg := &ChatConfig{Tools: []any{choice}, ToolChoiceValue: choice}
+	response, err := model.ChatWithMessages(t.Context(), messages, cfg, nil)
+	if err != nil || cfg.FinishReason != "tool_calls" || len(response.ToolCalls) != 1 || response.ToolCalls[0]["id"] != "call_a" {
+		t.Fatalf("response=%+v finish=%s error=%v", response, cfg.FinishReason, err)
+	}
+	var parts []string
+	err = model.ChatStreamlyWithSender(t.Context(), messages, cfg, nil, func(content, reasoning *string) error {
+		if reasoning != nil {
+			parts = append(parts, *reasoning)
+		}
+		if content != nil {
+			parts = append(parts, *content)
+		}
+		return nil
+	})
+	if err != nil || cfg.FinishReason != "stop" || strings.Join(parts, "|") != "why|answer|[DONE]" {
+		t.Fatalf("stream=%q finish=%s error=%v", parts, cfg.FinishReason, err)
 	}
 }

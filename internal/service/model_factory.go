@@ -116,7 +116,11 @@ func attachUsageTemplate(ctx context.Context, apiConfig *modelModule.APIConfig, 
 
 // NewChatModel resolves a chat model in the Tenant scope carried by ctx.
 func (f *ModelFactory) NewChatModel(ctx context.Context, modelRef string) (*modelModule.ChatModel, error) {
-	target, err := f.resolveConfig(ctx, entity.ModelTypeChat, modelRef)
+	return f.newChatModel(ctx, modelRef, entity.ModelTypeChat)
+}
+
+func (f *ModelFactory) newChatModel(ctx context.Context, modelRef string, allowedTypes entity.ModelType) (*modelModule.ChatModel, error) {
+	target, err := f.resolveConfig(ctx, allowedTypes, modelRef)
 	if err != nil {
 		return nil, err
 	}

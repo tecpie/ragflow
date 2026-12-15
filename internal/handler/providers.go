@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"ragflow/internal/common"
 	"ragflow/internal/dao"
 	"ragflow/internal/entity/models"
@@ -1078,9 +1079,23 @@ type ChatToModelRequest struct {
 
 func (h *ProviderHandler) ChatToModel(c *gin.Context) {
 	ctx := c.Request.Context()
+	// Select the wire format before decoding messages: the CLI accepts
+	// question/query, while an OpenAI turn can end in a tool result.
+	var envelope struct {
+		ResponseProtocol string `json:"response_protocol"`
+	}
+	if err := c.ShouldBindBodyWithJSON(&envelope); err != nil {
+		common.RespondError(c, common.CodeBadRequest, err.Error())
+		return
+	}
+	modelUsage := common.ModelUsage{UserEmail: c.GetString("email"), Type: "chat", StartAt: time.Now()}
+	if envelope.ResponseProtocol == "openai" {
+		h.openAIModelChat(c, &modelUsage)
+		return
+	}
+
 	var req ChatToModelRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		println("JSON bind error: %v (type: %T)", err, err)
+	if err := c.ShouldBindBodyWithJSON(&req); err != nil {
 		common.RespondError(c, common.CodeBadRequest, err.Error())
 		return
 	}
@@ -1092,9 +1107,6 @@ func (h *ProviderHandler) ChatToModel(c *gin.Context) {
 	}
 	if req.Question != "" || req.Query != "" {
 		req.Messages = []map[string]interface{}{{"role": "user", "content": question}}
-	}
-	if len(req.Messages) > 0 {
-		req.Messages = req.Messages[len(req.Messages)-1:]
 	}
 	if req.ModelID == nil {
 		if req.ProviderName == nil || *req.ProviderName == "" {
@@ -1144,19 +1156,18 @@ func (h *ProviderHandler) ChatToModel(c *gin.Context) {
 		Verbosity:          req.Verbosity,
 	}
 
-	email := c.GetString("email")
-	modelUsage := common.ModelUsage{
-		UserEmail: email,
-		Type:      "chat",
-		StartAt:   time.Now(),
-	}
 	if req.ProviderName != nil {
 		modelUsage.ProviderName = *req.ProviderName
 	}
 	if req.ModelName != nil {
 		modelUsage.ModelName = *req.ModelName
 	}
-	// Check if it's a stream request
+	messages := make([]models.Message, len(req.Messages))
+	for i, msg := range req.Messages {
+		role, _ := msg["role"].(string)
+		messages[i] = models.Message{Role: role, Content: msg["content"]}
+	}
+	var sender func(*string, *string) error
 	if req.Stream {
 		// Set SSE headers
 		clearResponseWriteDeadline(c)
@@ -1166,9 +1177,7 @@ func (h *ProviderHandler) ChatToModel(c *gin.Context) {
 		c.Writer.WriteHeader(http.StatusOK)
 		c.Writer.Flush()
 
-		// Create sender function that writes directly to response
-		sender := func(content, reasoningContent *string) error {
-			// Check for [DONE] marker (OpenAI compatible)
+		sender = func(content, reasoningContent *string) error {
 			if content != nil {
 				if *content == "[DONE]" {
 					c.SSEvent("done", "[DONE]")
@@ -1185,53 +1194,17 @@ func (h *ProviderHandler) ChatToModel(c *gin.Context) {
 				c.Writer.Flush()
 			}
 
-			//logger.Info(data)
 			return nil
 		}
+	}
 
-		// Convert []map[string]interface{} to []models.Message
-		messages := make([]models.Message, len(req.Messages))
-		for i, msg := range req.Messages {
-			role, _ := msg["role"].(string)
-			content := msg["content"]
-			messages[i] = models.Message{Role: role, Content: content}
-		}
-
-		// Stream response using sender function (the best performance, no channel)
-		errorCode, err := h.modelCallService.ChatToModelStreamWithSender(
-			ctx,
-			modelRef,
-			messages,
-			&chatConfig,
-			&modelUsage,
-			sender,
-		)
-
-		if errorCode != common.CodeSuccess {
+	response, errorCode, err := h.modelCallService.ChatToModel(ctx, modelRef, messages, &chatConfig, &modelUsage, sender)
+	if req.Stream {
+		if err != nil {
 			c.SSEvent("error", err.Error())
 		}
 		return
 	}
-
-	// Non-stream response
-	var response *models.ChatResponse
-	var errorCode common.ErrorCode
-
-	// Convert []map[string]interface{} to []models.Message
-	messages := make([]models.Message, len(req.Messages))
-	for i, msg := range req.Messages {
-		role, _ := msg["role"].(string)
-		content := msg["content"]
-		messages[i] = models.Message{Role: role, Content: content}
-	}
-	response, errorCode, err = h.modelCallService.ChatToModelWithMessages(
-		ctx,
-		modelRef,
-		messages,
-		&chatConfig,
-		&modelUsage,
-	)
-
 	if err != nil {
 		common.RespondError(c, errorCode, err.Error())
 		return
@@ -1251,14 +1224,13 @@ type EmbedTextRequest struct {
 	ModelName    *string  `json:"model_name"`
 	ModelID      *string  `json:"model_id"`
 	Texts        []string `json:"texts"`
-	Dimension    int      `json:"dimension"`
+	Dimension    *int     `json:"dimension"`
 }
 
 func (h *ProviderHandler) EmbedText(c *gin.Context) {
 	ctx := c.Request.Context()
 	var req EmbedTextRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		println("JSON bind error: %v (type: %T)", err, err)
 		common.RespondError(c, common.CodeBadRequest, err.Error())
 		return
 	}
@@ -1292,16 +1264,12 @@ func (h *ProviderHandler) EmbedText(c *gin.Context) {
 		modelRef = fmt.Sprintf("%s@%s@%s", *req.ModelName, *req.InstanceName, *req.ProviderName)
 	}
 
-	embeddingConfig := models.EmbeddingConfig{
-		Dimension: req.Dimension,
+	var embeddingConfig *models.EmbeddingConfig
+	if req.Dimension != nil {
+		embeddingConfig = &models.EmbeddingConfig{Dimension: *req.Dimension}
 	}
 
-	// Non-stream response
-	var response []models.EmbeddingData
-	var errorCode common.ErrorCode
-	var err error
-
-	response, errorCode, err = h.modelCallService.EmbedText(ctx, modelRef, req.Texts, &embeddingConfig)
+	response, errorCode, err := h.modelCallService.EmbedText(ctx, modelRef, req.Texts, embeddingConfig)
 	if err != nil {
 		common.RespondError(c, errorCode, err.Error())
 		return
@@ -1390,8 +1358,22 @@ type TranscribeAudioRequest struct {
 func (h *ProviderHandler) TranscribeAudio(c *gin.Context) {
 	ctx := c.Request.Context()
 	var req TranscribeAudioRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		println("JSON bind error: %v (type: %T)", err, err)
+	if c.ContentType() == gin.MIMEMultipartPOSTForm {
+		path := saveAudioUpload(c)
+		if path == "" {
+			return
+		}
+		defer os.Remove(path)
+		id := strings.TrimSpace(c.PostForm("model_id"))
+		req.ModelID, req.File = &id, &path
+		req.Stream = strings.EqualFold(c.PostForm("stream"), "true")
+		req.ASRConfig = &models.ASRConfig{Params: make(map[string]any)}
+		for _, key := range []string{"language", "prompt", "temperature"} {
+			if value := c.PostForm(key); value != "" {
+				req.ASRConfig.Params[key] = value
+			}
+		}
+	} else if err := c.ShouldBindJSON(&req); err != nil {
 		common.RespondError(c, common.CodeBadRequest, err.Error())
 		return
 	}

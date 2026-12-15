@@ -46,10 +46,18 @@ func HandleNonStreamingResponse(ctx context.Context, body []byte, modelUsage *co
 	}
 
 	// Extract content / reasoning_content / tool_calls.
-	content, reasonContent, toolCalls := extractContentAndChoices(result)
-
+	choices, _ := result["choices"].([]any)
+	if len(choices) == 0 {
+		return nil, fmt.Errorf("no choices in response")
+	}
+	choice, _ := choices[0].(map[string]any)
+	message, _ := choice["message"].(map[string]any)
+	content, reasonContent, toolCalls := extractChatMessage(message)
 	if content == nil && len(toolCalls) == 0 {
 		return nil, fmt.Errorf("no choices in response")
+	}
+	if chatConfig != nil {
+		chatConfig.FinishReason, _ = choice["finish_reason"].(string)
 	}
 
 	if usage != nil {
@@ -83,7 +91,7 @@ func HandleStreamingResponse(body io.Reader, modelUsage *common.ModelUsage, chat
 
 	var streamUsage *TokenUsage
 	accumulatedToolCalls := make(map[int]map[string]any)
-	sawTerminal := false
+	var finishReason string
 
 	var streamModel string
 	done, err := ParseSSEStream[map[string]any](body, func(event map[string]any) error {
@@ -102,8 +110,8 @@ func HandleStreamingResponse(body io.Reader, modelUsage *common.ModelUsage, chat
 		// finish_reason with no choices. Check it before the choices guard so
 		// the stream terminates cleanly instead of being rejected as "ended
 		// before [DONE] or finish_reason".
-		if finishReason, ok := event["finish_reason"].(string); ok && finishReason != "" {
-			sawTerminal = true
+		if reason, ok := event["finish_reason"].(string); ok && reason != "" {
+			finishReason = reason
 		}
 
 		choices, ok := event["choices"].([]any)
@@ -115,12 +123,20 @@ func HandleStreamingResponse(body io.Reader, modelUsage *common.ModelUsage, chat
 		if !ok {
 			return nil
 		}
+		if reason, ok := firstChoice["finish_reason"].(string); ok && reason != "" {
+			finishReason = reason
+		}
 
 		delta, ok := firstChoice["delta"].(map[string]any)
 		if !ok {
 			return nil
 		}
 
+		if calls, ok := delta["tool_calls"].([]any); ok && len(calls) > 0 && chatConfig != nil && chatConfig.OnToolCallDelta != nil {
+			if err := chatConfig.OnToolCallDelta(calls); err != nil {
+				return err
+			}
+		}
 		accumulateToolCallDeltas(delta, accumulatedToolCalls)
 
 		// Extract reasoning via the protocol hook so each provider can
@@ -142,10 +158,6 @@ func HandleStreamingResponse(body io.Reader, modelUsage *common.ModelUsage, chat
 			}
 		}
 
-		if finishReason, ok := firstChoice["finish_reason"].(string); ok && finishReason != "" {
-			sawTerminal = true
-		}
-
 		return nil
 	})
 	if err != nil {
@@ -153,10 +165,11 @@ func HandleStreamingResponse(body io.Reader, modelUsage *common.ModelUsage, chat
 	}
 
 	if chatConfig != nil {
+		chatConfig.FinishReason = finishReason
 		setSortedToolCallsResult(chatConfig, accumulatedToolCalls)
 	}
 
-	if !done && !sawTerminal {
+	if !done && finishReason == "" {
 		return fmt.Errorf("stream ended before [DONE] or finish_reason")
 	}
 
@@ -172,24 +185,7 @@ func HandleStreamingResponse(body io.Reader, modelUsage *common.ModelUsage, chat
 	return sender(&endOfStream, nil)
 }
 
-// extractContentAndChoices extracts content, reasoning_content, and tool_calls
-// from a parsed non-streaming response.
-func extractContentAndChoices(result map[string]any) (*string, *string, []map[string]any) {
-	choices, ok := result["choices"].([]any)
-	if !ok || len(choices) == 0 {
-		return nil, nil, nil
-	}
-
-	firstChoice, ok := choices[0].(map[string]any)
-	if !ok {
-		return nil, nil, nil
-	}
-
-	messageMap, ok := firstChoice["message"].(map[string]any)
-	if !ok {
-		return nil, nil, nil
-	}
-
+func extractChatMessage(messageMap map[string]any) (*string, *string, []map[string]any) {
 	var content *string
 	if c, ok := messageMap["content"].(string); ok {
 		cc := c

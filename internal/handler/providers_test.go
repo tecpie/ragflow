@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -121,6 +122,82 @@ func decodeProviderHandlerResponse(t *testing.T, recorder *httptest.ResponseReco
 		t.Fatalf("decode response %q: %v", recorder.Body.String(), err)
 	}
 	return body
+}
+
+func TestModelEmbeddingDimension(t *testing.T) {
+	t.Setenv(common.EnvAllowAnyHost, "true")
+	requests := make(chan map[string]any, 6)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		requests <- body
+		w.Header().Set("Content-Type", "application/json")
+		if body["dimensions"] == float64(1) {
+			fmt.Fprint(w, `{"data":[{"index":0,"embedding":[0.5]}]}`)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"index":0,"embedding":[0.5,0.25]}]}`)
+	}))
+	defer server.Close()
+	db := setupProviderHandlerTestDB(t)
+	useProviderHandlerTestDB(t, db)
+	seedProviderHandlerModel(t, db)
+	if err := testsupport.PrepareEnterprisePermissionFixture(db, "tenant-1", "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&entity.TenantModelInstance{}).Where("id = ?", "instance-1").
+		Update("extra", fmt.Sprintf(`{"base_url":%q}`, server.URL)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&entity.TenantModel{}).Where("id = ?", "model-1").Updates(map[string]any{
+		"model_type": int(entity.ModelTypeEmbedding), "model_name": "fixture-embedding",
+		"extra": `{"max_dimension":2,"dimensions":[1,2],"max_batch_size":1}`,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	h := NewProviderHandler(nil, nil, service.NewModelCallService())
+	for _, tc := range []struct {
+		name       string
+		dimension  *int
+		wantLength int
+	}{
+		{"omitted", nil, 2},
+		{"native", new(2), 2},
+		{"shorter", new(1), 1},
+		{"zero", new(0), 0},
+		{"negative", new(-1), 0},
+		{"unsupported", new(3), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := map[string]any{"model_id": "model-1", "texts": []string{"你好"}}
+			if tc.dimension != nil {
+				input["dimension"] = *tc.dimension
+			}
+			c, w := newProviderHandlerRequest(t, input)
+			c.Request.Method = http.MethodPost
+			c.Request.URL.Path = "/api/v1/embeddings"
+			h.EmbedText(c)
+			body := decodeProviderHandlerResponse(t, w)
+			if tc.wantLength == 0 {
+				if body["code"] == float64(0) || len(requests) != 0 {
+					t.Fatalf("invalid dimension reached provider or succeeded: %v", body)
+				}
+				return
+			}
+			if body["code"] != float64(0) || len(requests) != 1 {
+				t.Fatalf("embedding request failed: %v", body)
+			}
+			req := <-requests
+			if tc.wantLength == 2 && req["dimensions"] != nil || tc.wantLength == 1 && req["dimensions"] != float64(1) {
+				t.Errorf("unexpected driver payload: %v", req)
+			}
+			if vector := body["data"].([]any)[0].(map[string]any)["embedding"].([]any); len(vector) != tc.wantLength {
+				t.Errorf("vector length = %d, want %d", len(vector), tc.wantLength)
+			}
+		})
+	}
 }
 
 func TestFilterUnsupportedProviders(t *testing.T) {

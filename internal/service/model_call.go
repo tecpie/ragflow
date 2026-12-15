@@ -50,8 +50,8 @@ func NewModelCallService() *ModelCallService {
 	return &ModelCallService{modelFactory: NewModelFactory()}
 }
 
-// ChatToModelWithMessages sends messages to the model selected by modelRef.
-func (s *ModelCallService) ChatToModelWithMessages(ctx context.Context, modelRef string, messages []modelModule.Message, config *modelModule.ChatConfig, usage *common.ModelUsage) (*modelModule.ChatResponse, common.ErrorCode, error) {
+// ChatToModel streams through sender when provided, otherwise returns the complete response.
+func (s *ModelCallService) ChatToModel(ctx context.Context, modelRef string, messages []modelModule.Message, config *modelModule.ChatConfig, usage *common.ModelUsage, sender func(*string, *string) error) (*modelModule.ChatResponse, common.ErrorCode, error) {
 	tenantID, code, err := s.tenantIDForRequest(ctx)
 	if err != nil {
 		return nil, code, err
@@ -59,79 +59,60 @@ func (s *ModelCallService) ChatToModelWithMessages(ctx context.Context, modelRef
 	if config == nil {
 		config = &modelModule.ChatConfig{}
 	}
-	var (
-		response *modelModule.ChatResponse
-		callCode = common.CodeNotFound
-	)
-	err = dao.InvokeWithGroupFailover(ctx, dao.DB, tenantID, entity.ModelTypeChat, modelRef,
+	allowedTypes := entity.ModelTypeChat
+	if config.Vision != nil && *config.Vision {
+		allowedTypes |= entity.ModelTypeImage2Text
+	}
+	var response *modelModule.ChatResponse
+	delivered := false
+	callCode := common.CodeNotFound
+	err = dao.InvokeWithGroupFailover(ctx, dao.DB, tenantID, allowedTypes, modelRef,
 		func(ctx context.Context) (*modelModule.ChatModel, error) {
-			m, rerr := s.modelFactory.NewChatModel(permission.WithTenantID(ctx, tenantID), modelRef)
-			return m, rerr
+			return s.modelFactory.newChatModel(permission.WithTenantID(ctx, tenantID), modelRef, allowedTypes)
 		}, nil,
 		func(ctx context.Context, chatModel *modelModule.ChatModel) error {
 			populateModelUsage(ctx, usage, chatModel.Info(), chatModel.APIConfig, tenantID)
-			resp, invErr := chatModel.ChatWithMessages(ctx, messages, config, usage)
 			callCode = common.CodeServerError
+			// A failed member must not leak its defaults or partial results into a retry.
+			attempt := *config
+			var invErr error
+			if sender == nil {
+				response, invErr = chatModel.ChatWithMessages(ctx, messages, &attempt, usage)
+				if invErr == nil && response == nil {
+					return errors.New("empty chat response")
+				}
+			} else {
+				if config.OnToolCallDelta != nil {
+					attempt.OnToolCallDelta = func(calls []any) error {
+						delivered = true
+						return config.OnToolCallDelta(calls)
+					}
+				}
+				invErr = chatModel.ChatStreamlyWithSender(ctx, messages, &attempt, usage, func(content, reasoning *string) error {
+					delivered = true
+					return sender(content, reasoning)
+				})
+			}
 			if invErr != nil {
 				return invErr
 			}
-			if resp == nil {
-				return errors.New("empty chat response")
-			}
-			response = resp
-			callCode = common.CodeSuccess
+			config.ToolCallsResult = attempt.ToolCallsResult
+			config.FinishReason = attempt.FinishReason
+			config.UsageResult = attempt.UsageResult
 			return nil
 		},
 		func(m *modelModule.ChatModel) string { return m.ModelID },
-		AuxChatFailoverCanRetry)
+		func(err error) bool { return !delivered && AuxChatFailoverCanRetry(err) })
 	if err != nil {
 		return nil, callCode, err
 	}
 	return response, common.CodeSuccess, nil
 }
 
-func (s *ModelCallService) ChatToModelStreamWithSender(ctx context.Context, modelRef string, messages []modelModule.Message, config *modelModule.ChatConfig, usage *common.ModelUsage, sender func(*string, *string) error) (common.ErrorCode, error) {
-	tenantID, code, err := s.tenantIDForRequest(ctx)
-	if err != nil {
-		return code, err
-	}
-	if config == nil {
-		config = &modelModule.ChatConfig{}
-	}
-	delivered := false
-	wrappedSender := func(status, msg *string) error {
-		delivered = true
-		return sender(status, msg)
-	}
-	callCode := common.CodeNotFound
-	err = dao.InvokeWithGroupFailover(ctx, dao.DB, tenantID, entity.ModelTypeChat, modelRef,
-		func(ctx context.Context) (*modelModule.ChatModel, error) {
-			return s.modelFactory.NewChatModel(permission.WithTenantID(ctx, tenantID), modelRef)
-		}, nil,
-		func(ctx context.Context, chatModel *modelModule.ChatModel) error {
-			populateModelUsage(ctx, usage, chatModel.Info(), chatModel.APIConfig, tenantID)
-			callCode = common.CodeServerError
-			if invErr := chatModel.ChatStreamlyWithSender(ctx, messages, config, usage, wrappedSender); invErr != nil {
-				return invErr
-			}
-			callCode = common.CodeSuccess
-			return nil
-		},
-		func(m *modelModule.ChatModel) string { return m.ModelID },
-		func(err error) bool { return !delivered && AuxChatFailoverCanRetry(err) })
-	if err != nil {
-		return callCode, err
-	}
-	return common.CodeSuccess, nil
-}
-
 func (s *ModelCallService) EmbedText(ctx context.Context, modelRef string, texts []string, config *modelModule.EmbeddingConfig) ([]modelModule.EmbeddingData, common.ErrorCode, error) {
 	tenantID, code, err := s.tenantIDForRequest(ctx)
 	if err != nil {
 		return nil, code, err
-	}
-	if config == nil {
-		config = &modelModule.EmbeddingConfig{}
 	}
 	var (
 		embeddings []modelModule.EmbeddingData
@@ -149,7 +130,14 @@ func (s *ModelCallService) EmbedText(ctx context.Context, modelRef string, texts
 				callCode = common.CodeBadRequest
 				return errors.New("embedding model metadata is unavailable")
 			}
-			if verr := validateEmbeddingModel(info.Catalog, config.Dimension, len(texts)); verr != nil {
+			// Resolve an omitted size per group member, without requesting truncation from the driver.
+			var dimension int
+			if config != nil {
+				dimension = config.Dimension
+			} else if info.Catalog.MaxDimension != nil {
+				dimension = *info.Catalog.MaxDimension
+			}
+			if verr := validateEmbeddingModel(info.Catalog, dimension, len(texts)); verr != nil {
 				invalid = true
 				callCode = common.CodeBadRequest
 				return verr

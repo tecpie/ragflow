@@ -206,6 +206,54 @@ var chatAudioAllowedExtsList = func() string {
 	return strings.Join(exts, ", ")
 }()
 
+// saveAudioUpload writes the multipart file for the ASR driver. The caller
+// removes the returned path after the driver finishes reading it.
+func saveAudioUpload(c *gin.Context) string {
+	// Cap the body before any multipart parsing so an oversized upload is
+	// rejected instead of being drained into memory or spooled to disk.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, chatAudioUploadMaxBytes)
+	if cl := c.Request.ContentLength; cl > chatAudioUploadMaxBytes {
+		common.RespondError(c, common.CodeArgumentError, "request body too large.")
+		return ""
+	}
+	if err := c.Request.ParseMultipartForm(chatAudioUploadMaxBytes); err != nil {
+		common.RespondError(c, common.CodeArgumentError, "invalid multipart form: "+err.Error())
+		return ""
+	}
+	defer func() {
+		if c.Request.MultipartForm != nil {
+			_ = c.Request.MultipartForm.RemoveAll()
+		}
+	}()
+
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		common.RespondError(c, common.CodeArgumentError, "Missing 'file' in multipart form-data: "+err.Error())
+		return ""
+	}
+
+	suffix := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	if _, ok := chatAudioAllowedExts[suffix]; suffix == "" || !ok {
+		common.RespondError(c, common.CodeArgumentError, fmt.Sprintf("Unsupported audio format: %s. Allowed: %s", suffix, chatAudioAllowedExtsList))
+		return ""
+	}
+
+	// Save the uploaded file to a temporary location so the model driver can read it.
+	tmpFile, err := os.CreateTemp("", "*"+suffix)
+	if err != nil {
+		common.RespondError(c, common.CodeServerError, "Failed to create temp audio file: "+err.Error())
+		return ""
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	if err := c.SaveUploadedFile(fileHeader, tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
+		common.RespondError(c, common.CodeServerError, "Failed to save audio file: "+err.Error())
+		return ""
+	}
+	return tmpPath
+}
+
 // ChatAudioTranscription transcribes an uploaded audio file using the tenant's
 // default ASR model. It supports both a single JSON response and SSE streaming.
 func (h *ChatHandler) ChatAudioTranscription(c *gin.Context) {
@@ -221,49 +269,11 @@ func (h *ChatHandler) ChatAudioTranscription(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	// Cap the body before any multipart parsing so an oversized upload is
-	// rejected instead of being drained into memory or spooled to disk.
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, chatAudioUploadMaxBytes)
-	if cl := c.Request.ContentLength; cl > chatAudioUploadMaxBytes {
-		common.RespondError(c, common.CodeArgumentError, "request body too large.")
+	tmpPath := saveAudioUpload(c)
+	if tmpPath == "" {
 		return
 	}
-	if err := c.Request.ParseMultipartForm(chatAudioUploadMaxBytes); err != nil {
-		common.RespondError(c, common.CodeArgumentError, "invalid multipart form: "+err.Error())
-		return
-	}
-	defer func() {
-		if c.Request.MultipartForm != nil {
-			_ = c.Request.MultipartForm.RemoveAll()
-		}
-	}()
-
-	fileHeader, err := c.FormFile("file")
-	if err != nil {
-		common.RespondError(c, common.CodeArgumentError, "Missing 'file' in multipart form-data: "+err.Error())
-		return
-	}
-
-	suffix := strings.ToLower(filepath.Ext(fileHeader.Filename))
-	if _, ok := chatAudioAllowedExts[suffix]; suffix == "" || !ok {
-		common.RespondError(c, common.CodeArgumentError, fmt.Sprintf("Unsupported audio format: %s. Allowed: %s", suffix, chatAudioAllowedExtsList))
-		return
-	}
-
-	// Save the uploaded file to a temporary location so the model driver can read it.
-	tmpFile, err := os.CreateTemp("", "*"+suffix)
-	if err != nil {
-		common.RespondError(c, common.CodeServerError, "Failed to create temp audio file: "+err.Error())
-		return
-	}
-	tmpPath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	if err := c.SaveUploadedFile(fileHeader, tmpPath); err != nil {
-		common.RespondError(c, common.CodeServerError, "Failed to save audio file: "+err.Error())
-		return
-	}
+	defer os.Remove(tmpPath)
 
 	asrModel, err := h.modelFactory.NewDefaultASRModel(permission.WithTenantID(ctx, user.ID))
 	if err != nil {

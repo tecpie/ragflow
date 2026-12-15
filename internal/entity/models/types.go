@@ -365,6 +365,10 @@ type ChatConfig struct {
 	ToolChoice      *string                   `json:"tool_choice,omitempty"`
 	ToolChoiceValue any                       `json:"-"`
 	ToolCallsResult *[]map[string]interface{} `json:"-"`
+	// OnToolCallDelta delivers individual fragments before the complete calls
+	// are available in ToolCallsResult.
+	OnToolCallDelta func([]any) error `json:"-"`
+	FinishReason    string            `json:"-"`
 	// UsageResult receives the token usage extracted from the final
 	// streaming chunk when stream_options.include_usage is true.
 	// The ChatStreamlyWithSender driver writes to this pointer (if
