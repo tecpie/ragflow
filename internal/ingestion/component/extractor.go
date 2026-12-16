@@ -897,12 +897,12 @@ func (c *ExtractorComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map
 }
 
 // extractorLLMCacheKey builds the cache key for one textual extraction. The
-// chunk id — not the chunk text — carries the chunk's identity: it already
-// derives from the text (component.ChunkID) and is the same handle the persist
-// stage uses, so the two stages agree on what "the same chunk" is. Returns ""
+// chunk id identifies the engine row, but an edit keeps that id while changing
+// the body, so the body text also participates in the key: a re-extraction for
+// edited content must not serve the previous body's cached result. Returns ""
 // when the chunk has no id, which makes the cache a no-op for that chunk.
-func extractorLLMCacheKey(taskType, modelID, systemPrompt, chunkID string) string {
-	return chunkcache.Key("extractor:"+taskType, modelID, chunkID, systemPrompt)
+func extractorLLMCacheKey(taskType, modelID, systemPrompt, chunkID, chunkText string) string {
+	return chunkcache.Key("extractor:"+taskType, modelID, chunkID, systemPrompt, chunkText)
 }
 
 // extractorCacheModelID returns the model identity the per-chunk extraction
@@ -938,7 +938,7 @@ func (c *ExtractorComponent) callTextCached(ctx context.Context, db *gorm.DB, in
 	if modelID == "" {
 		modelID = extractorCacheModelID(ctx, db, in.llmID)
 	}
-	key := extractorLLMCacheKey(taskType, modelID, systemPrompt, chunkID)
+	key := extractorLLMCacheKey(taskType, modelID, systemPrompt, chunkID, chunkText)
 	if cached, hit := chunkcache.Get(ctx, in.cache, key); hit {
 		return cached, nil
 	}
