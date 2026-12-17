@@ -777,7 +777,7 @@ func emitAgentModelStreams(ctx context.Context, future react.MessageFuture, cite
 					// web UI can render collapsible tool sections. Go has no
 					// citation first-pass buffer; this is the frontend parity.
 					if !(runtime.AgentMessageEventsEmitted(ctx) && !runtime.HasDeferredAgentMessageSink(ctx)) {
-						runtime.EmitAgentMessage(ctx, formatVerboseToolCall(msg, pendingToolCalls, toolDisplayNames), "")
+						runtime.EmitAgentToolTrace(ctx, formatVerboseToolCall(msg, pendingToolCalls, toolDisplayNames))
 					}
 					if msg.ToolCallID != "" {
 						delete(pendingToolCalls, msg.ToolCallID)
@@ -795,7 +795,7 @@ func emitAgentModelStreams(ctx context.Context, future react.MessageFuture, cite
 				if cite {
 					continue
 				}
-				if runtime.AgentMessageEventsEmitted(ctx) && !runtime.HasDeferredAgentMessageSink(ctx) {
+				if !runtime.HasDeferredAgentMessageSink(ctx) && runtime.AgentMessageEventsEmitted(ctx) {
 					continue
 				}
 				content := msg.Content
@@ -975,9 +975,9 @@ func applyCitationGrounding(ctx context.Context, db *gorm.DB, p AgentParam, cont
 			text = leadingWhitespace.String()
 			emitting = true
 		}
-		emittedVisible = true
-		runtime.EmitAgentMessage(ctx, text, "")
-		return true, nil
+		emitted := runtime.EmitAgentMessage(ctx, text, "")
+		emittedVisible = emittedVisible || emitted
+		return emitted, nil
 	}
 	streamFilter := newCitationMarkerStreamFilter(ids)
 	resp, _, err = streamChatWithGroupFailover(ctx, db, p.auxiliaryChatFailover(), inv, req,
@@ -1322,6 +1322,7 @@ func (t *subAgentTool) InvokableRun(ctx context.Context, argsJSON string, _ ...e
 	}
 
 	ctx = context.WithValue(ctx, subAgentDepthKey{}, depth+1)
+	ctx = runtime.WithoutAgentMessageEmission(ctx)
 
 	inputs := map[string]any{}
 	if strings.TrimSpace(argsJSON) != "" {
@@ -1417,7 +1418,7 @@ func (c *AgentComponent) Name() string { return "Agent" }
 // or executes the Agent eagerly for all other graph shapes. The mode is a
 // compile-time canvas decision carried through context, not a DSL parameter.
 func (c *AgentComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map[string]any) (map[string]any, error) {
-	if runtime.ComponentExecutionOptionsFromContext(ctx).DeferAgentToMessage {
+	if opts := runtime.ComponentExecutionOptionsFromContext(ctx); opts.DeferAgentToMessage {
 		// Preserve the Agent-class duration installed by the node wrapper, then
 		// start a fresh deadline when Message opens the lazy stream.
 		timeout := defaultAgentDeferredTimeout
@@ -1426,11 +1427,20 @@ func (c *AgentComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map[str
 				timeout = remaining
 			}
 		}
+		// The component can be reused across workflow runs. Only readers of
+		// this particular deferred value share the execution and its error.
+		var once sync.Once
+		var result map[string]any
+		var err error
 		deferred := &runtime.DeferredStream{
+			Shared: opts.ShareAgentResult,
 			Open: func(openCtx context.Context, sink runtime.AgentDeltaSink) (map[string]any, error) {
-				agentCtx, cancel := context.WithTimeout(openCtx, timeout)
-				defer cancel()
-				return c.invokeNow(runtime.WithAgentDeltaSink(agentCtx, sink), db, inputs)
+				once.Do(func() {
+					agentCtx, cancel := context.WithTimeout(openCtx, timeout)
+					defer cancel()
+					result, err = c.invokeNow(runtime.WithAgentDeltaSink(agentCtx, sink), db, inputs)
+				})
+				return result, err
 			},
 		}
 		return map[string]any{"content": deferred}, nil
@@ -1618,7 +1628,7 @@ func (c *AgentComponent) invokeNow(ctx context.Context, db *gorm.DB, inputs map[
 				content = grounded
 				groundingStatus = "applied"
 			} else if gErr != nil {
-				if ctx.Err() != nil || runtime.AgentMessageEventsEmitted(ctx) || runtime.DeferredAgentMessageEventsEmitted(ctx) {
+				if ctx.Err() != nil || runtime.AgentMessageEventsEmitted(ctx) {
 					return nil, fmt.Errorf("component: Agent citation grounding stream: %w", gErr)
 				}
 				groundingStatus = "error: " + gErr.Error()
@@ -1662,7 +1672,7 @@ func (c *AgentComponent) invokeNow(ctx context.Context, db *gorm.DB, inputs map[
 				zap.Strings("expected_keys", slices.Sorted(maps.Keys(structuredExpectedKeySet(p.OutputStructure)))))
 		}
 	}
-	streamed := runtime.AgentMessageEventsEmitted(ctx) || runtime.DeferredAgentMessageEventsEmitted(ctx)
+	streamed := runtime.AgentMessageEventsEmitted(ctx)
 	switch {
 	case structuredHeld:
 		// Content deltas were held above; emit the normalized body once so the

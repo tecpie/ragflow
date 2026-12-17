@@ -1909,7 +1909,7 @@ func TestAgent_CanvasAliasToolKeepsCanonicalToolParams(t *testing.T) {
 					tc.key: map[string]any{"api_key": "configured-key"},
 				},
 			})
-			tools, err := buildAgentTools(t.Context(), p)
+			tools, _, err := buildAgentTools(t.Context(), p)
 			if err != nil {
 				t.Fatalf("buildAgentTools: %v", err)
 			}
@@ -1953,7 +1953,7 @@ func TestAgent_RetrievalToolsNamedLikeTinyFishAliasesStayDistinct(t *testing.T) 
 		},
 		MaxRounds: 1,
 	}
-	tools, err := buildAgentTools(t.Context(), p)
+	tools, _, err := buildAgentTools(t.Context(), p)
 	if err != nil {
 		t.Fatalf("buildAgentTools: %v", err)
 	}
