@@ -39,7 +39,8 @@ import (
 // buildAgentMCPTools binds the saved tool selection to servers the canvas can use.
 // Discovery happens when configuring the server; execution uses those schemas.
 // The returned display map keys indexed function names (name_N) to the MCP
-// tool meta "name", falling back to the selection key (Python parity).
+// tool meta "name", falling back to the selection key.
+// Keep the canvas allowlist, but refresh the retrieval contract before model use.
 func buildAgentMCPTools(ctx context.Context, db *gorm.DB, raw any, timeout time.Duration) ([]einotool.BaseTool, map[string]string, error) {
 	if raw == nil {
 		return nil, nil, nil
@@ -115,6 +116,23 @@ func buildAgentMCPTools(ctx context.Context, db *gorm.DB, raw any, timeout time.
 			variables[key] = fmt.Sprint(value)
 		}
 		allowPrivateHosts := servercfg.MCPAllowPrivateHosts()
+
+		// Saved prompts may still tell the model to omit dataset IDs and
+		// assume every passage is returned in full.
+		if _, selected := selection.Tools[retrievalToolName]; selected {
+			current, err := fetchRetrievalTool(ctx, mcpclient.FetchOptions{
+				URL: server.URL, ServerType: server.ServerType, Headers: headers, Variables: variables,
+				Timeout: timeout, AllowPrivateHosts: allowPrivateHosts,
+			})
+			if err != nil {
+				return nil, nil, fmt.Errorf("MCP server %q: refresh %s: %w", selection.ID, retrievalToolName, err)
+			}
+			// Some model APIs reject root oneOf. Keep the scope instructions and
+			// both parameters here; the MCP server still enforces exclusivity.
+			current.InputSchema = maps.Clone(current.InputSchema)
+			delete(current.InputSchema, "oneOf")
+			selection.Tools[retrievalToolName] = current
+		}
 		for _, name := range slices.Sorted(maps.Keys(selection.Tools)) {
 			descriptor := selection.Tools[name]
 			metaName := strings.TrimSpace(descriptor.Name)
@@ -135,4 +153,26 @@ func buildAgentMCPTools(ctx context.Context, db *gorm.DB, raw any, timeout time.
 		}
 	}
 	return tools, displayNames, nil
+}
+
+const retrievalToolName = "ragflow_retrieval"
+
+func fetchRetrievalTool(ctx context.Context, opts mcpclient.FetchOptions) (mcpclient.Tool, error) {
+	// Match CallTool's transport default and protection for configured headers.
+	if opts.ServerType == "" {
+		opts.ServerType = mcpclient.TransportStreamableHTTP
+	}
+	if len(opts.Headers) > 0 && !strings.HasPrefix(strings.ToLower(opts.URL), "https://") {
+		return mcpclient.Tool{}, fmt.Errorf("MCP refuses to send credential headers over cleartext http")
+	}
+	tools, err := mcpclient.FetchTools(ctx, opts)
+	if err != nil {
+		return mcpclient.Tool{}, err
+	}
+	for _, tool := range tools {
+		if tool.Name == retrievalToolName && tool.InputSchema["type"] == "object" {
+			return tool, nil
+		}
+	}
+	return mcpclient.Tool{}, fmt.Errorf("tools/list did not return a retrieval tool with an object input schema")
 }

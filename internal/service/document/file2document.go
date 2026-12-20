@@ -39,7 +39,7 @@ import (
 
 // Sentinel errors returned by File2DocumentService for missing resources.
 var (
-	// ErrLinkFileNotFound mirrors Python "File not found!".
+	// ErrLinkFileNotFound indicates the target file does not exist.
 	ErrLinkFileNotFound = errors.New("File not found!")
 	// ErrLinkDatasetNotFound is translated via error.dataset.not_found.
 	ErrLinkDatasetNotFound = errors.New(i18n.DatasetNotFound)
@@ -183,7 +183,7 @@ func (s *File2DocumentService) LinkToDatasets(ctx context.Context, req *LinkToDa
 	return nil
 }
 
-// convertFiles mirrors Python _convert_files: keep existing links, remove links
+// convertFiles updates file-to-dataset links: keep existing links, remove links
 // outside the requested KBs in replace mode, then add any missing links.
 func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, kbIDs []string, mode string) error {
 	// The settings the created documents run under are recorded under the upload
@@ -260,9 +260,9 @@ func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, kbIDs 
 				continue
 			}
 
-			// Mirror Python duplicate_name: generate a non-colliding document
-			// name within the dataset so that linking does not silently create
-			// duplicate-name documents in the same KB.
+			// Generate a non-colliding document name within the dataset so that
+			// linking does not silently create duplicate-name documents in the
+			// same KB.
 			docName, err := s.documentSvc.UniqueDocumentName(ctx, kbID, file.Name)
 			if err != nil {
 				common.Warn("convertFiles: UniqueDocumentName failed",
@@ -349,7 +349,6 @@ func (s *File2DocumentService) convertFiles(ctx context.Context, fileIDs, kbIDs 
 }
 
 // getAllInnermostFileIDs recursively collects all non-folder file IDs under a folder.
-// Mirrors Python FileService.get_all_innermost_file_ids.
 func (s *File2DocumentService) getAllInnermostFileIDs(ctx context.Context, folderID string) ([]string, error) {
 	children, err := s.fileDAO.ListByParentID(ctx, dao.DB, folderID)
 	if err != nil {

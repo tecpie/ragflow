@@ -1,3 +1,19 @@
+//
+//  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
+//
+//  Licensed under the Apache License, Version 2.0 (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+//  Unless required by applicable law or agreed to in writing, software
+//  distributed under the License is distributed on an "AS IS" BASIS,
+//  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//  See the License for the specific language governing permissions and
+//  limitations under the License.
+//
+
 package structure
 
 import (
@@ -180,7 +196,7 @@ func TestIssue22340_EndToEndRelationExtraction(t *testing.T) {
 		},
 	}
 
-	nodePrompt, edgePromptTmpl := HypergraphPrompts(cfg.ParserConfig, "en")
+	nodePrompt, edgePromptTmpl, _, _ := HypergraphPrompts(cfg.ParserConfig, "en")
 	nodes, edges, _, _, err := extractHypergraph(ctx, deps, cfg, nodePrompt, edgePromptTmpl, "", "", "WO-001 repairs Pump-001 using Bearing-001")
 	if err != nil {
 		t.Fatalf("extractHypergraph: %v", err)
@@ -265,7 +281,7 @@ func TestIssue22340_EntityAliasPopulatesKnown(t *testing.T) {
 			},
 		},
 	}
-	nodePrompt, edgePromptTmpl := HypergraphPrompts(cfg.ParserConfig, "en")
+	nodePrompt, edgePromptTmpl, _, _ := HypergraphPrompts(cfg.ParserConfig, "en")
 	nodes, edges, _, _, err := extractHypergraph(ctx, deps, cfg, nodePrompt, edgePromptTmpl, "", "", "test text")
 	if err != nil {
 		t.Fatalf("extractHypergraph: %v", err)
@@ -618,7 +634,7 @@ func TestIssue22340_PascalCaseSpecifications(t *testing.T) {
 	}
 
 	// 2. HypergraphPrompts generates both node and edge prompts
-	nodePrompt, edgePrompt := HypergraphPrompts(parserConfig, "en")
+	nodePrompt, edgePrompt, _, _ := HypergraphPrompts(parserConfig, "en")
 	if strings.TrimSpace(nodePrompt) == "" {
 		t.Fatal("HypergraphPrompts: nodePrompt must not be empty")
 	}

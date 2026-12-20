@@ -140,8 +140,8 @@ const TraceTypeMap: Record<GenerateType, TraceType> = {
   [GenerateType.StructureGraph]: TraceType.StructureGraph,
   [GenerateType.StructureMindMap]: TraceType.StructureMindMap,
   ...PrivateTraceTypeMap,
-  [GenerateType.SessionEssence]: TraceType.SessionEssence,
-  [GenerateType.SessionGraph]: TraceType.SessionGraph,
+  [GenerateType.MemoryNotes]: TraceType.MemoryNotes,
+  [GenerateType.MemoryFacts]: TraceType.MemoryFacts,
 };
 
 export const useTraceRunData = (type: GenerateType, open = true) => {

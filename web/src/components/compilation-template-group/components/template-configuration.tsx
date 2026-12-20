@@ -26,7 +26,10 @@ import { ReactNode, useCallback } from 'react';
 import { UseFormReturn, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 
-import { CompilationTemplateKind } from '@/constants/compilation';
+import {
+  CompilationTemplateKind,
+  isMemoryCompilerKind,
+} from '@/constants/compilation';
 import { TreeTemplateFields } from './tree-template-fields';
 import { useTemplateKindChange } from '../hooks/use-template-kind-change';
 import { FormSchemaType } from '../schema';
@@ -42,6 +45,7 @@ import { useTemplateSectionData } from '../hooks/use-template-section-data';
 import { AddFieldModal } from './add-field-modal';
 import { OntologyIdField } from './ontology-id-field';
 import { SectionFieldGrid } from './section-field-grid';
+import { SectionOutputFields } from './section-output-fields';
 
 type TemplateConfigurationProps = {
   form: UseFormReturn<FormSchemaType>;
@@ -117,13 +121,18 @@ export function TemplateConfiguration({
     (sectionName: string) => {
       return (
         sectionName === activeSectionTab && (
-          <SectionFieldGrid
-            key={`${activeFieldsPath}-${kind}`}
-            fieldsPath={activeFieldsPath}
-            sectionName={sectionName}
-            onOpenAddField={handleOpenAddField}
-            onEditField={handleOpenEditField}
-          />
+          <>
+            <SectionFieldGrid
+              key={`${activeFieldsPath}-${kind}`}
+              fieldsPath={activeFieldsPath}
+              sectionName={sectionName}
+              onOpenAddField={handleOpenAddField}
+              onEditField={handleOpenEditField}
+            />
+            <SectionOutputFields
+              sectionPath={`templates.${selectedTemplateIndex}.config.${sectionName}`}
+            />
+          </>
         )
       );
     },
@@ -133,6 +142,7 @@ export function TemplateConfiguration({
       kind,
       handleOpenAddField,
       handleOpenEditField,
+      selectedTemplateIndex,
     ],
   );
 
@@ -241,7 +251,8 @@ export function TemplateConfiguration({
             ) : (
               <>
                 {kind !== CompilationTemplateKind.Artifacts &&
-                  !isEmpty(kind) && (
+                  !isEmpty(kind) &&
+                  !isMemoryCompilerKind(kind) && (
                     <>
                       <SwitchFormField
                         name={`templates.${selectedTemplateIndex}.config.rechunk`}

@@ -1,5 +1,3 @@
-//go:build integration
-
 //
 //  Copyright 2026 The InfiniFlow Authors. All Rights Reserved.
 //
@@ -15,6 +13,8 @@
 //  See the License for the specific language governing permissions and
 //  limitations under the License.
 //
+
+//go:build integration
 
 package service
 
@@ -206,7 +206,7 @@ func TestOpenGaussParentChunkAndWikiPages(t *testing.T) {
 	if _, err := store.InsertChunks(ctx, []map[string]any{parent}, table, "kb", ""); err != nil {
 		t.Fatal(err)
 	}
-	got := nlp.RetrievalByChildren([]map[string]any{{"mom_id": "parent", "doc_id": "doc", "kb_id": "kb", "vector": make([]float64, 1024)}}, []string{tenant}, store, ctx)
+	got := nlp.RetrievalByChildren([]map[string]any{{"mom_id": "parent", "doc_id": "doc", "kb_id": "kb", "vector": make([]float64, 1024)}}, []string{tenant}, "aggregate", store, ctx)
 	if len(got) != 1 || got[0]["content_with_weight"] != "parent table" || got[0]["doc_id"] != "doc" ||
 		got[0]["kb_id"] != "kb" || got[0]["doc_type_kwd"] != "table" || got[0]["image_id"] != "preview" ||
 		!slices.Equal(chunkVector(got[0]), []float64{0, 1, 0}) {

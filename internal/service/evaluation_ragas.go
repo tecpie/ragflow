@@ -139,15 +139,6 @@ func (s *ragasScorer) embedTexts(ctx context.Context, texts []string) ([][]float
 	return out, nil
 }
 
-func extractJSONObject(text string) string {
-	start := strings.Index(text, "{")
-	end := strings.LastIndex(text, "}")
-	if start < 0 || end <= start {
-		return ""
-	}
-	return text[start : end+1]
-}
-
 func extractJSONArray(text string) string {
 	start := strings.Index(text, "[")
 	end := strings.LastIndex(text, "]")

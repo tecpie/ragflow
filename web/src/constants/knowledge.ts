@@ -217,6 +217,8 @@ enum BaseGenerateType {
   StructureMindMap = 'StructureMindMap',
   SessionEssence = 'SessionEssence',
   SessionGraph = 'SessionGraph',
+  MemoryNotes = 'MemoryNotes',
+  MemoryFacts = 'MemoryFacts',
 }
 
 export const GenerateType = { ...BaseGenerateType, ...PrivateGenerateType };
@@ -232,6 +234,8 @@ enum BaseTraceType {
   StructureMindMap = 'structure_mindmap',
   SessionEssence = 'session_essence',
   SessionGraph = 'session_graph',
+  MemoryNotes = 'memory_notes',
+  MemoryFacts = 'memory_facts',
 }
 
 export const TraceType = { ...BaseTraceType, ...PrivateTraceType };
@@ -246,6 +250,6 @@ export const GenerateTypeMap = {
   [GenerateType.StructureGraph]: ProcessingType.structureGraph,
   [GenerateType.StructureMindMap]: ProcessingType.structureMindmap,
   ...PrivateGenerateTypeMap,
-  [GenerateType.SessionEssence]: ProcessingType.sessionEssence,
-  [GenerateType.SessionGraph]: ProcessingType.sessionGraph,
+  [GenerateType.MemoryNotes]: ProcessingType.sessionEssence,
+  [GenerateType.MemoryFacts]: ProcessingType.sessionGraph,
 };

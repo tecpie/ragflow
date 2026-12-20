@@ -14,6 +14,7 @@
  *  limitations under the License.
  */
 
+import { IS_DESKTOP_BUILD } from '@/constants/build-target';
 import {
   AdminAuthorization,
   AdminToken,
@@ -124,6 +125,6 @@ export default storage;
 
 // Will not jump to the login page
 export function redirectToLogin() {
-  // const env = import.meta.env;
+  if (IS_DESKTOP_BUILD) return;
   window.location.href = location.origin + `/login`;
 }

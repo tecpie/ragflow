@@ -34,6 +34,12 @@ export function formatKindLabel(t: TFunction, kind: string): string {
   if (kind === CompilationTemplateKind.Ontology) {
     return t('knowledgeCompilation.ontology');
   }
+  if (kind === CompilationTemplateKind.MemoryNotes) {
+    return 'Memory Notes';
+  }
+  if (kind === CompilationTemplateKind.MemoryFacts) {
+    return 'Memory Facts';
+  }
   return capitalize(lowerCase(kind));
 }
 export const isCreateCompilationTemplateGroup = (
