@@ -63,7 +63,6 @@ export interface PromptConfig {
   quote: boolean;
   keyword: boolean;
   refine_multiturn: boolean;
-  use_kg: boolean;
   reasoning?: boolean;
   cross_languages?: Array<string>;
   agentic_rag?: AgenticRagOverride | null;
@@ -142,6 +141,8 @@ export interface IDialog {
   rerank_candidates_count: number;
   rerank_id?: string;
   tenant_rerank_id?: string;
+  decision_id?: string | null;
+  tenant_decision_id?: string | null;
 }
 
 export interface MetaDataFilter {
