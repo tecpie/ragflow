@@ -139,6 +139,16 @@ export function NextMessageInput({
 }: NextMessageInputProps) {
   const { t } = useTranslation();
   const busy = sendLoading && !allowQueue;
+  const hasDraft = Boolean(value.trim());
+  const canQueueDraft =
+    allowQueue &&
+    hasDraft &&
+    !disabled &&
+    !sendDisabled &&
+    !isUploading &&
+    !busy;
+  const showStopButton =
+    sendLoading && Boolean(stopOutputMessage) && !canQueueDraft;
   const [files, setFiles] = React.useState<File[]>([]);
   const [audioInputValue, setAudioInputValue] = React.useState<string | null>(
     null,
@@ -305,8 +315,13 @@ export function NextMessageInput({
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229)
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape' && sendLoading && stopOutputMessage) {
+      e.preventDefault();
+      stopOutputMessage();
       return;
+    }
+    if (e.key !== 'Enter') return;
     const immediate = e.metaKey || e.ctrlKey;
     if (e.shiftKey) {
       if (immediate && onSendQueued && !disabled && !busy && !isUploading) {
@@ -462,8 +477,10 @@ export function NextMessageInput({
           className="
               min-h-10 max-h-[400px] w-full min-w-0 flex-1 px-0 py-2 overflow-auto
               !outline-none !border-transparent !bg-transparent !shadow-none !ring-transparent !ring-offset-transparent
+              read-only:cursor-not-allowed read-only:opacity-50
             "
-          disabled={isUploading || disabled || (busy && !allowDraft)}
+          disabled={isUploading || disabled}
+          readOnly={busy && !allowDraft}
           onKeyDown={handleKeyDown}
           resize={resize === 'vertical' ? 'none' : resize}
           autoSize={isManualMode ? undefined : { minRows: 1, maxRows: 8 }}
@@ -523,49 +540,42 @@ export function NextMessageInput({
             </Button>
           )}
 
-          {sendLoading && stopOutputMessage && (
+          {showAudio && (!sendLoading || allowQueue) && (
+            <fieldset disabled={disabled} className="contents">
+              <AudioButton
+                onOk={setAudioInputValue}
+                testId="chat-detail-audio-toggle"
+              />
+            </fieldset>
+          )}
+
+          {showStopButton ? (
             <Button
               type="button"
               data-testid="chat-stream-status"
               aria-label={t('common.stop')}
               onClick={stopOutputMessage}
               size="icon-lg"
-              className="rounded-full"
+              className="rounded-full transition-transform duration-150 active:scale-95"
             >
               <CircleStop className="size-5" />
             </Button>
-          )}
-          {(!sendLoading || allowQueue) && (
-            <>
-              {showAudio && (
-                <fieldset disabled={disabled} className="contents">
-                  <AudioButton
-                    onOk={setAudioInputValue}
-                    testId="chat-detail-audio-toggle"
-                  />
-                </fieldset>
-              )}
-
-              <Button
-                type="submit"
-                size="icon-lg"
-                className="rounded-full"
-                loading={busy}
-                disabled={
-                  disabled ||
-                  sendDisabled ||
-                  isUploading ||
-                  busy ||
-                  !value.trim()
-                }
-                data-testid="chat-detail-send"
-              >
-                {!busy && <ArrowUp className="size-5" />}
-                <span className="sr-only">
-                  {t(allowQueue ? 'chat.turn.queue' : 'chat.send')}
-                </span>
-              </Button>
-            </>
+          ) : (
+            <Button
+              type="submit"
+              size="icon-lg"
+              className="rounded-full transition-transform duration-150 active:scale-95"
+              loading={busy}
+              disabled={
+                disabled || sendDisabled || isUploading || busy || !hasDraft
+              }
+              data-testid="chat-detail-send"
+            >
+              {!busy && <ArrowUp className="size-5" />}
+              <span className="sr-only">
+                {t(allowQueue ? 'chat.turn.queue' : 'chat.send')}
+              </span>
+            </Button>
           )}
         </div>
       </div>

@@ -105,7 +105,7 @@ func OCRPDFResult(ctx context.Context, provider, filename string, data []byte, r
 			if models.IsOCRMediaLabel(label) || models.IsOCRImageOnlyText(ocrBlock.Text) {
 				// A figure-like block stays a media item. Its region is kept for
 				// the vision pass and the on-demand crop; a synthetic placeholder
-				// would index as retrievable body text (#21218). A seal stays its
+				// would index as retrievable body text. A seal stays its
 				// own indexed type so review can list stamp chunks.
 				block.Type, block.Text = ExternalBlockFigure, content
 				if label == DocTypeSeal {

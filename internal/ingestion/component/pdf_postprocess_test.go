@@ -152,6 +152,9 @@ func TestMinerUContentMarksBackendDescribedImages(t *testing.T) {
 	if withDesc == nil {
 		t.Fatal("image item dropped")
 	}
+	if withDesc["vlm_caption"] != "Caption" {
+		t.Errorf("lost original caption: %v", withDesc)
+	}
 	if withDesc[backendDescribedKey] != true {
 		t.Fatalf("backend-described image not marked: %#v", withDesc)
 	}
@@ -165,6 +168,9 @@ func TestMinerUContentMarksBackendDescribedImages(t *testing.T) {
 	if withoutDesc == nil {
 		t.Fatal("image item dropped")
 	}
+	if _, ok := withoutDesc["vlm_caption"]; ok {
+		t.Fatalf("undescribed image wrongly marked: %#v", withoutDesc)
+	}
 	if _, ok := withoutDesc[backendDescribedKey]; ok {
 		t.Fatalf("undescribed image wrongly marked: %#v", withoutDesc)
 	}
@@ -177,7 +183,7 @@ func TestVisionEnhancementSkipsBackendDescribedImages(t *testing.T) {
 	marked := parser.DocItemFromMap(map[string]any{
 		"doc_type_kwd": "image", "layout": "figure",
 		"text": "Caption\nbackend desc", "image": png,
-		backendDescribedKey: true,
+		"vlm_caption": "Caption", backendDescribedKey: true,
 	})
 	plain := parser.DocItemFromMap(map[string]any{
 		"doc_type_kwd": "image", "layout": "figure",
@@ -198,10 +204,16 @@ func TestVisionEnhancementSkipsBackendDescribedImages(t *testing.T) {
 	if text, _ := first["text"].(string); text != "Caption\nbackend desc" {
 		t.Fatalf("backend-described text duplicated or changed: %q", text)
 	}
+	if first["vlm_caption"] != "Caption" {
+		t.Fatal("backend caption lost")
+	}
 	if _, ok := first[backendDescribedKey]; ok {
 		t.Fatalf("marker leaked to output: %#v", first)
 	}
 	second := enhanced.JSON[1].ToMap()
+	if second["vlm_caption"] != "Caption" {
+		t.Errorf("lost original caption: %v", second)
+	}
 	if text, _ := second["text"].(string); !strings.Contains(text, "a diagram of a pipeline") {
 		t.Fatalf("undescribed image not enhanced: %q", text)
 	}

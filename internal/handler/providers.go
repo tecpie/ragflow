@@ -60,7 +60,6 @@ type ProviderHandler struct {
 	userService          *service.UserService
 	modelProviderService *service.ModelProviderService
 	modelCallService     *service.ModelCallService
-	userTenantDAO        *dao.UserTenantDAO
 }
 
 // NewProviderHandler create provider handler
@@ -69,7 +68,6 @@ func NewProviderHandler(userService *service.UserService, modelProviderService *
 		userService:          userService,
 		modelProviderService: modelProviderService,
 		modelCallService:     modelCallService,
-		userTenantDAO:        dao.NewUserTenantDAO(),
 	}
 }
 

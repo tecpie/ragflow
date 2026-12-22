@@ -227,7 +227,7 @@ func maybeDispatchVisionEnhancement(
 	// An explicit enhancement language wins; otherwise captions follow the
 	// knowledge base language, which also drives tokenization. The family
 	// setup's lang is an OCR engine parameter (pdf_vision_dispatch.go), not an
-	// input here — see issue #20727.
+	// input here.
 	language := resolveVisionLanguage(inputs, vision.language)
 	tableVisionOn := !vision.skipTableEnhance
 	signatureVisionOn := !vision.skipSignatureEnhance
@@ -530,12 +530,12 @@ func maybeDispatchVisionEnhancement(
 		if desc == "" {
 			if isDeco {
 				decorativeItems++
-				m := maps.Clone(clean.ToMap())
+				m := maps.Clone(item.ToMap())
 				delete(m, "media_ref")
 				delete(m, "image")
-				clean = parser.DocItemFromMap(m)
+				item = parser.DocItemFromMap(m)
 			}
-			enhanced = append(enhanced, clean)
+			enhanced = append(enhanced, item)
 			continue
 		}
 		m := maps.Clone(clean.ToMap())
@@ -547,6 +547,11 @@ func maybeDispatchVisionEnhancement(
 		} else if table, ok := m["table"].(*entity.TableData); ok && table != nil && m["doc_type_kwd"] == "table" {
 			enhanced = append(enhanced, clean, parser.NewTableNoteItem(m, desc))
 		} else {
+			if m["doc_type_kwd"] == "image" {
+				// The presence of vlm_caption marks an enhanced figure, even
+				// when it had no caption. Store the long description only in text.
+				m["vlm_caption"], _ = m["text"].(string)
+			}
 			appendItemText(m, desc)
 			enhanced = append(enhanced, parser.DocItemFromMap(m))
 		}
@@ -574,6 +579,9 @@ func collectVisionEnhanceTargets(items []parser.DocItem, tableVisionOn, signatur
 	for i, raw := range items {
 		item := raw.ToMap()
 		if isBackendDescribed(item) {
+			continue
+		}
+		if _, enhanced := item["vlm_caption"]; enhanced {
 			continue
 		}
 		kd, _ := item["doc_type_kwd"].(string)

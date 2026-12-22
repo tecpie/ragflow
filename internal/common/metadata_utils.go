@@ -415,7 +415,6 @@ func isMetaScalarValue(value interface{}) bool {
 }
 
 // MetaFilter applies filter conditions against metadata and returns matching doc IDs.
-// Python equivalent: common/metadata_utils.py::meta_filter()
 func MetaFilter(metas MetaData, input *MetaFilterInput) []string {
 	if input == nil || len(input.Conditions) == 0 {
 		return nil
@@ -583,9 +582,9 @@ func allDocsExcept(v2docs MetaValueDocs, excluded map[string]struct{}) []string 
 // map from the filter value list once (O(m)) then tests each metadata entry in
 // O(1) time (O(n)), yielding O(n+m) overall.
 //
-// String matching is case-insensitive for both operators: Python's meta_filter
-// lowercases both sides through normalize_string_values, and ES uses a
-// case_insensitive keyword term. Keep "in" and "not in" exact complements.
+// String matching is case-insensitive for both operators (matching ES's
+// case_insensitive keyword term behavior). Keep "in" and "not in" exact
+// complements.
 //
 // When value is not a []interface{} (should not happen in normal call paths),
 // filterSet returns nil — no metadata values match "in", and for "not in" it
@@ -821,10 +820,10 @@ type MetadataEnumOption struct {
 	Description string `json:"description,omitempty"`
 }
 
-// MetadataFieldDef describes one auto-metadata field, mirroring the
+// MetadataFieldDef describes one auto-metadata field, matching the
 // {key, type, description, enum, value_source, enum_options} shape stored in
-// parser_config.metadata / built_in_metadata and the Python metadata_utils.py
-// field contract.
+// parser_config.metadata / built_in_metadata.
+
 type MetadataFieldDef struct {
 	Key         string               `json:"key"`
 	Type        string               `json:"type,omitempty"`
@@ -834,15 +833,14 @@ type MetadataFieldDef struct {
 	EnumOptions []MetadataEnumOption `json:"enum_options,omitempty"`
 }
 
-// Turn2JSONSchema converts a metadata field list into a JSON-Schema object,
-// mirroring Python common/metadata_utils.py::turn2jsonschema /
-// metadata_schema. The result is rendered into the auto-metadata extraction
-// prompt so the LLM knows the exact
-// keys, descriptions and allowed enum values to extract.
+// Turn2JSONSchema converts a metadata field list into a JSON-Schema object.
+// The result is rendered into the auto-metadata extraction prompt so the LLM
+// knows the exact keys, descriptions and allowed enum values to extract.
 //
 // When EnumOptions is populated (typically after PrefetchMetadataValueSources),
 // the field description is enriched with value/description lines and enum is
-// filled from those options — matching Python metadata_schema.
+// filled from those options.
+
 func Turn2JSONSchema(fields []MetadataFieldDef) map[string]any {
 	properties := make(map[string]any, len(fields))
 	for _, f := range fields {
