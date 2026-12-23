@@ -447,6 +447,24 @@ func overlayOntologyFields(cfg map[string]any, pg ontology.PlaygroundOntology) m
 	return out
 }
 
+func ontologyDeclaresEntities(cfg map[string]any) bool {
+	if cfg == nil {
+		return false
+	}
+	sec, _ := cfg["entity"].(map[string]any)
+	if sec == nil {
+		return false
+	}
+	switch fields := sec["fields"].(type) {
+	case []any:
+		return len(fields) > 0
+	case []map[string]any:
+		return len(fields) > 0
+	default:
+		return false
+	}
+}
+
 func configString(m map[string]any, key string) string {
 	if m == nil {
 		return ""

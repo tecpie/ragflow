@@ -14,7 +14,9 @@
  *  limitations under the License.
  */
 
+import { IOntologyRetrievalRequestBody } from '@/interfaces/request/ontology-retrieval';
 import api from '@/utils/api';
+import request from '@/utils/next-request';
 import { registerNextServer } from '@/utils/register-server';
 
 const methods = {
@@ -27,3 +29,14 @@ const methods = {
 const ontologyService = registerNextServer<keyof typeof methods>(methods);
 
 export default ontologyService;
+
+/**
+ * Runs one knowledge-layer lookup.
+ *
+ * A POST because it is not a read of a stored resource: the server searches the
+ * compiled rows for this question, which is the work a turn does. Nothing is
+ * written, so a preview may be run as often as a reader wants.
+ */
+export const retrieveOntologyAssertions = (
+  data: IOntologyRetrievalRequestBody,
+) => request.post(api.ontologyRetrieval, data);

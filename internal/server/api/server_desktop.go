@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	_ "net/http/pprof"
+	"ragflow/internal/agentic_rag"
 	"ragflow/internal/handler"
 	"ragflow/internal/router"
 	"ragflow/internal/service"
@@ -33,6 +34,7 @@ import (
 	"ragflow/internal/service/document"
 	"ragflow/internal/service/file"
 	"ragflow/internal/service/nlp"
+	serviceontology "ragflow/internal/service/ontology"
 	"strconv"
 	"strings"
 	"time"
@@ -155,7 +157,22 @@ func Run(ctx context.Context, serverName string, arguments *bootstrap.ServerArgs
 	pipelineHandler := handler.NewPipelineHandler()
 	compilationTemplateHandler := handler.NewCompilationTemplateHandler(service.NewCompilationTemplateService())
 	compilationTemplateGroupHandler := handler.NewCompilationTemplateGroupHandler(service.NewCompilationTemplateGroupService())
+	ontologyABoxRetrieval := serviceontology.NewOntologyABoxRetrievalService(
+		docEngine,
+		documentDAO,
+		service.FetchChunksByIDs,
+		service.ValidateDatasetEmbeddingModels,
+		service.NewModelFactory().NewEmbeddingModel,
+	)
+	agentic_rag.SetOntologyService(serviceontology.NewOntologyAdapter(ontologyABoxRetrieval))
+	agentic_rag.SetActionService(serviceontology.NewOntologyActionAdapter(nil))
+	ontologyABoxRetrievalHandler := handler.NewOntologyABoxRetrievalHandler(ontologyABoxRetrieval)
+	ontologyModelHandler := handler.NewOntologyModelHandler(datasetartifact.NewCompilationTemplateGovernanceService(service.ValidateOntologyTemplate))
 	datasetArtifactHandler := handler.NewDatasetArtifactHandler(datasetartifact.NewDatasetArtifactService(), datasetsService)
+	ontologyHandler := handler.NewOntologyHandler(service.NewOntologyService())
+	evaluationService := service.NewEvaluationService(chatSessionService, modelFactory)
+	evaluationHandler := handler.NewEvaluationHandler(evaluationService)
+	go evaluationService.ResumeIncompleteRuns(ctx)
 
 	// Initialize router
 	r := router.NewRouter(authHandler,
@@ -189,7 +206,11 @@ func Run(ctx context.Context, serverName string, arguments *bootstrap.ServerArgs
 		pipelineHandler,
 		compilationTemplateHandler,
 		compilationTemplateGroupHandler,
-		datasetArtifactHandler)
+		ontologyModelHandler,
+		datasetArtifactHandler,
+		ontologyHandler,
+		evaluationHandler,
+		ontologyABoxRetrievalHandler)
 
 	// Create Gin engine
 	ginEngine := gin.New()

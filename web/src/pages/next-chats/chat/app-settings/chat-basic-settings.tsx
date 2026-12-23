@@ -32,6 +32,7 @@ import { useTranslate } from '@/hooks/common-hooks';
 import { prefixName } from '@/utils/form';
 import { getDirAttribute } from '@/utils/text-direction';
 import { useFormContext, useWatch } from 'react-hook-form';
+import { KnowledgeLayer } from './knowledge-layer';
 
 interface ChatBasicSettingProps {
   prefix?: string;
@@ -105,6 +106,7 @@ export default function ChatBasicSetting({
         showMineruOptions={false}
         showPaddleocrOptions={false}
       />
+      <KnowledgeLayer prefix={prefix} />
     </div>
   );
 }

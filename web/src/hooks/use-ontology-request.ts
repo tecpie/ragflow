@@ -15,11 +15,16 @@
  */
 
 import { IOntology } from '@/interfaces/database/ontology';
-import ontologyService from '@/services/ontology-service';
-import { useQuery } from '@tanstack/react-query';
+import { IOntologyRetrievalResult } from '@/interfaces/database/ontology-retrieval';
+import { IOntologyRetrievalRequestBody } from '@/interfaces/request/ontology-retrieval';
+import ontologyService, {
+  retrieveOntologyAssertions,
+} from '@/services/ontology-service';
+import { useMutation, useQuery } from '@tanstack/react-query';
 
 export const enum OntologyApiAction {
   FetchOntologies = 'fetchOntologies',
+  Retrieval = 'ontologyRetrieval',
 }
 
 export const OntologyKeys = {
@@ -45,4 +50,57 @@ export const useFetchOntologies = () => {
   });
 
   return { ontologies: data ?? [], loading, isError };
+};
+
+/**
+ * A knowledge-layer lookup, normalised.
+ *
+ * A refusal is not a transport failure: the server explains why the scope could
+ * not be read (an unauthorized dataset, a model that does not exist), and that
+ * sentence is what a reader needs to fix the configuration, so it survives as
+ * the outcome's message instead of only reaching a toast.
+ */
+export interface IOntologyPreviewOutcome {
+  ok: boolean;
+  result?: IOntologyRetrievalResult;
+  message?: string;
+}
+
+/**
+ * Runs the knowledge layer for one question without saving anything.
+ *
+ * It is a mutation rather than a query because it is an action: the same
+ * question asked twice is two searches, and a cache keyed by the question would
+ * be a promise that compiled rows do not change — they do, on every publish.
+ *
+ * The preview is the only place the evidence grade is visible before the
+ * assistant is configured with it: whether a model narrows anything, and
+ * whether its quotations resolve, are facts about the corpus that no form
+ * validation can establish.
+ */
+export const useOntologyPreview = () => {
+  const {
+    mutateAsync,
+    isPending: loading,
+    data,
+    reset,
+  } = useMutation({
+    mutationKey: [OntologyApiAction.Retrieval],
+    mutationFn: async (
+      body: IOntologyRetrievalRequestBody,
+    ): Promise<IOntologyPreviewOutcome> => {
+      const { data } = await retrieveOntologyAssertions(body);
+      if (data?.code === 0) {
+        return { ok: true, result: data.data as IOntologyRetrievalResult };
+      }
+      return { ok: false, message: data?.message };
+    },
+  });
+
+  return {
+    loading,
+    outcome: data,
+    runPreview: mutateAsync,
+    clearPreview: reset,
+  };
 };

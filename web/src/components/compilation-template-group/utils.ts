@@ -16,15 +16,20 @@
 
 import { isEqual } from 'lodash';
 
-import { CompilationTemplateKind } from '@/constants/compilation';
 import {
   ICompilationTemplate,
   ICompilationTemplateBuiltin,
+  ICompilationTemplateConfig,
   ICompilationTemplateGroup,
   ICompilationTemplateRaptorConfig,
   ICompilationTemplateSection,
 } from '@/interfaces/database/compilation-template';
-import { ICompilationTemplateConfigRequest } from '@/interfaces/request/compilation-template';
+import {
+  ICompilationTemplateConfigRequest,
+  IUpdateCompilationTemplateGroupRequestBody,
+} from '@/interfaces/request/compilation-template';
+
+import { CompilationTemplateKind } from '@/constants/compilation';
 
 import { FormSchemaType, TemplateSchemaType } from './schema';
 import {
@@ -58,6 +63,20 @@ export const isConfigMetaKey = (key: string) =>
     'ontology_id',
   ].includes(key);
 
+/**
+ * Config keys the section editor does not model: `guideline` carries the
+ * extraction instructions (target / rules_for_entities / rules_for_relations)
+ * for the structure variants, and `base_uri` is the ontology's IRI prefix.
+ *
+ * They are carried through the form verbatim. Anything not listed here is read
+ * as a section and rewritten as `{description: '', fields: []}` — which silently
+ * drops the value from the stored template on the next save.
+ */
+export const ConfigPassthroughKeys: string[] = ['guideline', 'base_uri'];
+
+export const isConfigPassthroughKey = (key: string) =>
+  ConfigPassthroughKeys.includes(key);
+
 export const createEmptyField = (keys: string[]) =>
   Object.fromEntries(keys.map((key) => [key, '']));
 
@@ -67,16 +86,21 @@ export const createEmptyField = (keys: string[]) =>
 export const normalizeSection = (
   section?: ICompilationTemplateSection,
 ): ICompilationTemplateSection => {
-  const fields = section?.fields ?? [];
+  // Unknown keys of the SECTION itself travel through. A section is not only
+  // `{description, fields}`: the builtin ontology template also declares
+  // `entity.output_fields`, and rebuilding the section from the two modelled
+  // keys would drop it — the editor would then save a template without it.
+  const { description, fields, ...rest } = (section ??
+    {}) as ICompilationTemplateSection & Record<string, unknown>;
   return {
-    ...section,
-    description: section?.description ?? '',
-    fields: fields.map((field) =>
+    ...rest,
+    description: description ?? '',
+    fields: (fields ?? []).map((field) =>
       Object.fromEntries(
         Object.entries(field).map(([key, value]) => [key, value ?? '']),
       ),
     ),
-  };
+  } as ICompilationTemplateSection;
 };
 
 export const buildConfigFromBuiltin = (
@@ -151,25 +175,26 @@ export const buildConfigFromBuiltin = (
   }
 
   if (kind === CompilationTemplateKind.Ontology) {
-    return {
-      kind,
-      ontology_name:
-        typeof builtinTemplate.config?.ontology_name === 'string'
-          ? builtinTemplate.config.ontology_name
-          : 'Compiled Ontology',
-      ontology_base_iri:
-        typeof builtinTemplate.config?.ontology_base_iri === 'string'
-          ? builtinTemplate.config.ontology_base_iri
-          : 'http://ragflow.local/ontology#',
-      ontology_id:
-        typeof builtinTemplate.config?.ontology_id === 'string'
-          ? builtinTemplate.config.ontology_id
-          : '',
-    };
+    sections.ontology_name =
+      typeof builtinTemplate.config?.ontology_name === 'string'
+        ? builtinTemplate.config.ontology_name
+        : 'Compiled Ontology';
+    sections.ontology_base_iri =
+      typeof builtinTemplate.config?.ontology_base_iri === 'string'
+        ? builtinTemplate.config.ontology_base_iri
+        : 'http://ragflow.local/ontology#';
+    sections.ontology_id =
+      typeof builtinTemplate.config?.ontology_id === 'string'
+        ? builtinTemplate.config.ontology_id
+        : '';
   }
 
   Object.entries(builtinTemplate.config ?? {}).forEach(([key, value]) => {
     if (isConfigMetaKey(key)) return;
+    if (isConfigPassthroughKey(key)) {
+      sections[key] = value as TemplateSchemaType['config'][string];
+      return;
+    }
     sections[key] = normalizeSection(
       value as ICompilationTemplateSection,
     ) as TemplateSchemaType['config'][string];
@@ -260,29 +285,24 @@ export const transformDetailToForm = (
   }
 
   if (detail.kind === CompilationTemplateKind.Ontology) {
-    return {
-      id: detail.id,
-      name: detail.name ?? '',
-      description: detail.description ?? '',
-      kind: detail.kind ?? '',
-      config: {
-        kind: config.kind ?? detail.kind ?? '',
-        ontology_name:
-          typeof config.ontology_name === 'string'
-            ? config.ontology_name
-            : 'Compiled Ontology',
-        ontology_base_iri:
-          typeof config.ontology_base_iri === 'string'
-            ? config.ontology_base_iri
-            : 'http://ragflow.local/ontology#',
-        ontology_id:
-          typeof config.ontology_id === 'string' ? config.ontology_id : '',
-      },
-    };
+    base.ontology_name =
+      typeof config.ontology_name === 'string'
+        ? config.ontology_name
+        : 'Compiled Ontology';
+    base.ontology_base_iri =
+      typeof config.ontology_base_iri === 'string'
+        ? config.ontology_base_iri
+        : 'http://ragflow.local/ontology#';
+    base.ontology_id =
+      typeof config.ontology_id === 'string' ? config.ontology_id : '';
   }
 
   Object.entries(config).forEach(([key, value]) => {
     if (isConfigMetaKey(key)) return;
+    if (isConfigPassthroughKey(key)) {
+      base[key] = value as TemplateSchemaType['config'][string];
+      return;
+    }
     base[key] = normalizeSection(
       value as ICompilationTemplateSection,
     ) as TemplateSchemaType['config'][string];
@@ -324,6 +344,10 @@ export const transformTemplateToPayload = (template: TemplateSchemaType) => {
       config[key] = value as ICompilationTemplateConfigRequest[string];
       return;
     }
+    if (isConfigPassthroughKey(key)) {
+      config[key] = value as ICompilationTemplateConfigRequest[string];
+      return;
+    }
     if (key === 'mode') {
       config.mode = value as ICompilationTemplateConfigRequest['mode'];
       return;
@@ -356,6 +380,31 @@ export const transformTemplateToPayload = (template: TemplateSchemaType) => {
     config,
   };
 };
+
+/**
+ * The body of a group update where exactly one template's config changes.
+ *
+ * Every child carries its own `name`: the group endpoint validates each entry as
+ * a complete template (name, kind, config), so a payload of `{id, kind, config}`
+ * is refused with "invalid template name" (102) before anything is written —
+ * which is what a page that only patches the config runs into.
+ */
+export const buildGroupUpdatePayload = (
+  templates: ICompilationTemplate[],
+  templateId: string,
+  fix: (config: ICompilationTemplateConfig) => ICompilationTemplateConfig,
+): IUpdateCompilationTemplateGroupRequestBody => ({
+  templates: templates.map((item) => ({
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    kind: item.kind,
+    config:
+      item.id === templateId
+        ? (fix(item.config) as unknown as ICompilationTemplateConfigRequest)
+        : (item.config as unknown as ICompilationTemplateConfigRequest),
+  })),
+});
 
 export const transformFormToPayload = (values: FormSchemaType) => {
   const template = values.templates[0];
