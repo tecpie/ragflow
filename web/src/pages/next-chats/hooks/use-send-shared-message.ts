@@ -82,6 +82,7 @@ export const useSendSharedMessage = () => {
     derivedMessages,
     removeLatestMessage,
     addNewestAnswer,
+    addNewestOneAnswer,
     addNewestQuestion,
     virtualizer,
     messageContainerRef,
@@ -112,10 +113,16 @@ export const useSendSharedMessage = () => {
       });
 
       if (isCompletionError(res)) {
-        message.error(res?.error ?? res?.data?.message ?? 'Unknown error');
-        // Cancel loading and restore this send's draft/question.
+        // cancel loading
         setValue(msg.content);
-        removeLatestMessage();
+        if (res?.response?.status === 403 || res?.data?.code === 403) {
+          addNewestAnswer({
+            answer: `403: ${res?.data?.message || res?.response?.statusText}`,
+          });
+        } else {
+          message.error(res?.error ?? res?.data?.message ?? 'Unknown error');
+          removeLatestMessage();
+        }
       }
     },
     [
@@ -125,6 +132,7 @@ export const useSendSharedMessage = () => {
       derivedMessages,
       setValue,
       removeLatestMessage,
+      addNewestAnswer,
       chatInfo,
     ],
   );
@@ -153,10 +161,16 @@ export const useSendSharedMessage = () => {
     const payload = { question: '' };
     const ret = await send(completionUrl, { ...payload, ...data });
     if (isCompletionError(ret)) {
-      message.error(ret?.error ?? ret?.data?.message ?? 'Unknown error');
+      if (ret?.response?.status === 403 || ret?.data?.code === 403) {
+        addNewestOneAnswer({
+          answer: `403: ${ret?.data?.message || ret?.response?.statusText}`,
+        });
+      } else {
+        message.error(ret?.error ?? ret?.data?.message ?? 'Unknown error');
+      }
       setHasError(true);
     }
-  }, [send, completionUrl, data]);
+  }, [send, completionUrl, data, addNewestOneAnswer]);
 
   useEffect(() => {
     fetchSessionId();

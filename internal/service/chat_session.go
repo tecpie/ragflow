@@ -1174,6 +1174,10 @@ func (s *ChatSessionService) ChatCompletions(
 		return fail(common.NewCodedError(common.CodeUnauthorized, permission.ErrUnauthenticated.Error()))
 	}
 
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+
 	// Correlate every log line this request emits (agent, delivery gate,
 	// auditor, tools, retrieval) with the conversation turn's session id.
 	ctx = common.WithSessionID(ctx, sessionID)
@@ -1236,23 +1240,26 @@ func (s *ChatSessionService) ChatCompletions(
 			if session.Source == entity.ChatSessionSourceEmbedWeb || (writer.native && session.Source == entity.ChatSessionSourceChatChannel) {
 				return fail(common.NewCodedError(common.CodeForbidden, errEmbedWebSessionReadOnly.Error()))
 			}
-		} else {
-			if storeHistoryMessages {
-				if raw, ok := kwargs["user_id"].(string); ok {
-					if trimmed := strings.TrimSpace(raw); trimmed != "" {
-						ctx = permission.WithIdentity(ctx, trimmed, permission.TenantIDFromContext(ctx))
-					}
+		}
+		ctx, err = permission.AdmitBotExecution(ctx, dao.DB, permission.ResourceRef{Kind: permission.ResourceKindChat, ID: chatID})
+		if err != nil {
+			return fail(err)
+		}
+		if sessionID == "" && storeHistoryMessages {
+			if raw, ok := kwargs["user_id"].(string); ok {
+				if trimmed := strings.TrimSpace(raw); trimmed != "" {
+					ctx = permission.WithIdentity(ctx, trimmed, permission.TenantIDFromContext(ctx))
 				}
-				session, err = s.createSessionForCompletion(ctx, chatID, dialog)
-				if err != nil {
-					return fail(err)
-				}
-				sessionID = session.ID
-				// Fresh-session requests (e.g. the benchmark) carry no session_id,
-				// so the correlation tag has to be (re)applied with the id the
-				// server just allocated.
-				ctx = common.WithSessionID(ctx, sessionID)
 			}
+			session, err = s.createSessionForCompletion(ctx, chatID, dialog)
+			if err != nil {
+				return fail(err)
+			}
+			sessionID = session.ID
+			// Fresh-session requests (e.g. the benchmark) carry no session_id,
+			// so the correlation tag has to be (re)applied with the id the
+			// server just allocated.
+			ctx = common.WithSessionID(ctx, sessionID)
 		}
 
 		if !storeHistoryMessages {
