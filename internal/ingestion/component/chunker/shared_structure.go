@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"ragflow/internal/entity"
 	"ragflow/internal/ingestion/component/schema"
@@ -31,6 +32,141 @@ import (
 )
 
 var contextSentencePattern = regexp.MustCompile(`([。!?？；！\n]|\. )`)
+
+// A folded whitespace fragment may not be contiguous with the child's source
+// when a custom delimiter was dropped. Keep the original byte range separately.
+type childPart struct {
+	text       string
+	start, end int
+}
+
+type childSplit struct {
+	parts             []childPart
+	dropped           bool
+	preservePositions bool
+	lineAligned       bool
+}
+
+// Each chunker decides whether to split a parent and which source ranges to keep.
+func splitChildren(chunks []schema.ChunkDoc, sources [][]pdfSourceSpan, split func(schema.ChunkDoc) (childSplit, bool)) []schema.ChunkDoc {
+	out := make([]schema.ChunkDoc, 0, len(chunks))
+	for i, parent := range chunks {
+		children, ok := split(parent)
+		if !ok {
+			out = append(out, parent)
+			continue
+		}
+		var spans []pdfSourceSpan
+		if i < len(sources) {
+			spans = sources[i]
+		}
+		out = children.appendTo(out, parent, spans)
+	}
+	return out
+}
+
+func (s childSplit) appendTo(out []schema.ChunkDoc, parent schema.ChunkDoc, sources []pdfSourceSpan) []schema.ChunkDoc {
+	if len(s.parts) == 0 {
+		return appendStandaloneFigures(out, parent.Figures)
+	}
+	// Identity uses the original parent. Offsets use its visible text.
+	raw := parent.Text
+	parent.Mom = strings.TrimPrefix(raw, "\n")
+	trimmed := len(raw) - len(parent.Mom)
+	parent.Figures = shiftFigures(parent.Figures, -trimmed)
+	var visible string
+	if sources != nil {
+		visible = visibleSourceText(raw)
+	}
+	slicePositions := !s.preservePositions &&
+		(len(parent.PDFPositions) > 0 || len(parent.Positions) > 0)
+	var pdfSliced, posSliced []json.RawMessage
+	var lineIdx []int
+	parentVisible := removeTag(parent.Text)
+	runCount := 0
+	cumRunes := 0
+	if s.lineAligned && slicePositions {
+		parts := make([]string, len(s.parts))
+		for i, part := range s.parts {
+			parts[i] = part.text
+		}
+		lineIdx = childLineIndices(parent.Text, parts, parent.PDFPositions, parent.Positions)
+		runCount = utf8.RuneCountInString(parentVisible)
+		if runCount == 0 {
+			runCount = 1
+		}
+	}
+	// Walk disjoint ranges once. Gaps include delimiters skipped by the split.
+	var rawEnd, visibleEnd, pdfEnd int
+	for i, part := range s.parts {
+		child := cloneChunkDoc(parent)
+		setChunkText(&child, part.text)
+		gap, selected := raw[rawEnd:part.start], raw[part.start:part.end]
+		rawEnd = part.end
+		if s.dropped || sources != nil {
+			gap, selected = removeTag(gap), removeTag(selected)
+		}
+		if s.dropped {
+			visibleEnd += len(gap) + len(selected)
+			offset := visibleEnd - len(strings.TrimLeftFunc(selected, unicode.IsSpace)) - trimmed
+			_ = child.SetExtraValue(schema.ParentOffsetKey, offset)
+		}
+
+		positioned := false
+		if sources != nil {
+			// PDF coordinates use normalized line endings.
+			start := pdfEnd + len(normalizeGeneralNewlines(gap))
+			selected = normalizeGeneralNewlines(selected)
+			pdfEnd = start + len(selected)
+			if pdfEnd <= len(visible) && visible[start:pdfEnd] == selected {
+				spans := slicePDFSourceSpans(sources, visible, start, pdfEnd)
+				if pdf, pos := pdfSourcePositions(spans); len(pdf) > 0 || len(pos) > 0 {
+					child.PDFPositions, child.Positions = pdf, pos
+					positioned = true
+				}
+			}
+		}
+		if !positioned && slicePositions {
+			if s.lineAligned {
+				if lineIdx != nil && lineIdx[i] >= 0 {
+					if row := positionMatrixRow(parent.PDFPositions, lineIdx[i]); len(row) > 0 {
+						child.PDFPositions = row
+					}
+					if row := positionMatrixRow(parent.Positions, lineIdx[i]); len(row) > 0 {
+						child.Positions = row
+					}
+				} else {
+					partVisible := removeTag(part.text)
+					partRunes := utf8.RuneCountInString(partVisible)
+					startRatio := float64(cumRunes) / float64(runCount)
+					endRatio := float64(cumRunes+partRunes) / float64(runCount)
+					if sliced := slicePositionsByTextRatio(parent.PDFPositions, startRatio, endRatio); len(sliced) > 0 {
+						child.PDFPositions = sliced
+					} else if len(parent.PDFPositions) > 0 {
+						child.PDFPositions = append(json.RawMessage(nil), parent.PDFPositions...)
+					}
+					if sliced := slicePositionsByTextRatio(parent.Positions, startRatio, endRatio); len(sliced) > 0 {
+						child.Positions = sliced
+					} else if len(parent.Positions) > 0 {
+						child.Positions = append(json.RawMessage(nil), parent.Positions...)
+					}
+					cumRunes += partRunes
+				}
+			} else {
+				if pdfSliced == nil {
+					counts := make([]int, len(s.parts))
+					for k, p := range s.parts {
+						counts[k] = visibleLength(p.text)
+					}
+					pdfSliced, posSliced = slicePositionsByCounts(parent.PDFPositions, parent.Positions, counts)
+				}
+				child.PDFPositions, child.Positions = pdfSliced[i], posSliced[i]
+			}
+		}
+		out = append(out, child)
+	}
+	return out
+}
 
 func inferGeneralFileType(upstream schema.ChunkerFromUpstream) string {
 	name := strings.TrimSpace(upstream.Name)

@@ -205,10 +205,12 @@ type ExtractorComponent struct {
 	// exclusive holds the extraction mode attachExtractorHook registered at
 	// construction; nil when none is enabled.
 	exclusive extractorHook
-	disabled  bool
+	// final runs after all enrichments and can rewrite the body during ingestion.
+	final    extractorHook
+	disabled bool
 }
 
-// A non-nil hook owns extraction for this component.
+// Each hook owns one execution phase.
 type extractorHook interface {
 	Run(ctx context.Context, db *gorm.DB, in extractorInputs, w progress.Window) error
 }
@@ -235,6 +237,14 @@ type extractorHook interface {
 // errors here surface as canvas compile failures so a malformed
 // param is caught at build time rather than mid-run.
 func NewExtractorComponent(params map[string]any) (runtime.Component, error) {
+	c, err := newExtractorComponent(params, true)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func newExtractorComponent(params map[string]any, allowRewrite bool) (*ExtractorComponent, error) {
 	c := &ExtractorComponent{Param: schema.ExtractorParam{}.Defaults()}
 	p := &c.Param
 	if params != nil {
@@ -242,7 +252,7 @@ func NewExtractorComponent(params map[string]any) (runtime.Component, error) {
 			p.LLMID = v
 		}
 
-		if err := attachExtractorHook(c, params); err != nil {
+		if err := attachExtractorHook(c, params, allowRewrite); err != nil {
 			return nil, err
 		}
 	}
@@ -861,7 +871,7 @@ func (c *ExtractorComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map
 	tagsOn := c.Param.Tags.Enabled
 	remainingOn := c.Param.Questions.Enabled || c.Param.Summary.Enabled
 	metadataOn := c.Param.Metadata.Enabled && len(c.Param.Metadata.Metadata) > 0
-	phaseWindows := progress.NewSplit(exclusiveOn, keywordsOn, tagsOn, remainingOn, metadataOn)
+	phaseWindows := progress.NewSplit(exclusiveOn, keywordsOn, tagsOn, remainingOn, metadataOn, c.final != nil)
 
 	// The attached mode runs first so its keywords and metadata are
 	// available to downstream stages without triggering generic summary
@@ -895,6 +905,11 @@ func (c *ExtractorComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map
 	// Phase 4: Document-level metadata — one LLM call over joined chunk text.
 	if err := c.runDocumentMetadata(ctx, db, in, phaseWindows.Take(metadataOn)); err != nil {
 		return nil, fmt.Errorf("extractor: %w", err)
+	}
+	if c.final != nil {
+		if err := c.final.Run(ctx, db, in, phaseWindows.Take(true)); err != nil {
+			return nil, fmt.Errorf("extractor: %w", err)
+		}
 	}
 	// The tag phase swallows per-chunk failures, so a task stopped mid-run
 	// could otherwise report success. This mirrors the old node-level
@@ -2183,50 +2198,30 @@ func buildExtractorMessages(systemPrompt, chunkText string) []eschema.Message {
 // s is not a JSON object. Trims common Markdown code fences
 // (```json ... ```) before parsing.
 func tryParseJSONObject(s string) (map[string]any, bool) {
-	trimmed := strings.TrimSpace(s)
-	// Strip a surrounding Markdown code fence. Models commonly wrap JSON in
-	// ```json ... ``` (language tag on the opening line) but some emit the tag
-	// on its own line (```\njson\n{...}); json_repair tolerates both
-	// encoding/json does not, so we drop the fence and any bare leading
-	// "json"/"JSON" language line before parsing.
-	if strings.HasPrefix(trimmed, "```") {
-		// Drop the opening fence line (````` plus an optional inline language
-		// tag such as `json`) up to and including the first newline.
-		if idx := strings.IndexByte(trimmed, '\n'); idx >= 0 {
-			trimmed = trimmed[idx+1:]
-		} else {
-			trimmed = trimmed[3:]
-		}
-		// Some models place the language tag on the next line
-		// (`````\njson\n{...}). Drop a bare leading `json`/`JSON` line so it is
-		// not mistaken for JSON content.
-		if firstNL := strings.IndexByte(trimmed, '\n'); firstNL >= 0 {
-			if firstLine := strings.TrimSpace(trimmed[:firstNL]); firstLine == "json" || firstLine == "JSON" {
-				trimmed = trimmed[firstNL+1:]
-			}
-		} else if firstLine := strings.TrimSpace(trimmed); firstLine == "json" || firstLine == "JSON" {
-			trimmed = ""
-		}
-		// Drop the closing fence if present.
-		if i := strings.LastIndex(trimmed, "```"); i >= 0 {
-			trimmed = trimmed[:i]
-		}
-		trimmed = strings.TrimSpace(trimmed)
-	}
 	var out map[string]any
-	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
-		return nil, false
-	}
-	if out == nil {
-		return nil, false
-	}
-	// An empty object carries no information the caller can act on;
-	// surface as "could not extract" so downstream code can route
-	// it to the same fallback it would use for malformed text.
-	if len(out) == 0 {
+	if err := json.Unmarshal([]byte(trimJSONFence(s)), &out); err != nil || len(out) == 0 {
 		return nil, false
 	}
 	return out, true
+}
+
+func trimJSONFence(s string) string {
+	s, fenced := strings.CutPrefix(strings.TrimSpace(s), "```")
+	if !fenced {
+		return s
+	}
+	// The language label may be inline or on its own line.
+	if first, rest, ok := strings.Cut(s, "\n"); ok && !strings.ContainsAny(first, "[{") {
+		s = rest
+	}
+	s = strings.TrimSpace(s)
+	if len(s) >= 4 && strings.EqualFold(s[:4], "json") {
+		s = s[4:]
+	}
+	if i := strings.LastIndex(s, "```"); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
 }
 
 // parseMetadataFieldDefs converts an any value (typically []any of maps)

@@ -41,6 +41,7 @@ import (
 
 	"ragflow/internal/dao"
 	"ragflow/internal/engine"
+	pipelinepkg "ragflow/internal/ingestion/pipeline"
 	"ragflow/internal/service"
 	"ragflow/internal/service/billing"
 	"ragflow/internal/service/dataset"
@@ -1326,7 +1327,7 @@ func (h *DocumentHandler) uploadLocalDocuments(c *gin.Context, kb *entity.Knowle
 			totalSize += fh.Size
 		}
 	}
-	if !billingEnforceStorage(c, userID, totalSize) {
+	if !billingEnforceStorage(c, activeRequestTenantID(c, userID), totalSize) {
 		return
 	}
 	for _, fh := range files {
@@ -1600,7 +1601,7 @@ func mapDocumentListItem(doc *entity.DocumentListItem, metaFields map[string]int
 		"pipeline_version_id":    stringValue(doc.PipelineVersionID),
 		"pipeline_name":          stringValue(doc.PipelineName),
 		"nickname":               stringValue(doc.Nickname),
-		"parser_config":          decodeJSONMap(string(doc.ParserConfig)),
+		"parser_config":          map[string]interface{}(pipelinepkg.NormalizeBuiltinParserConfig(doc.ParserID, doc.PipelineID, entity.JSONMap(decodeJSONMap(string(doc.ParserConfig))))),
 		"meta_fields":            metaFields,
 		"create_time":            int64(0),
 		"create_date":            "",
@@ -2157,7 +2158,7 @@ func (h *DocumentHandler) UploadInfo(c *gin.Context) {
 		}
 		if totalSize > 0 {
 			if billingService := billing.Get(); billingService != nil && billingService.Enabled() {
-				if quotaErr := billingService.CheckResources(ctx, user.ID, billing.ResourceDelta{Storage: totalSize}); quotaErr != nil {
+				if quotaErr := billingService.CheckResources(ctx, activeRequestTenantID(c, user.ID), billing.ResourceDelta{Storage: totalSize}); quotaErr != nil {
 					var insufficient *billing.InsufficientResourceError
 					if errors.As(quotaErr, &insufficient) {
 						common.RespondError(c, common.CodeBillingStorageInsufficient, quotaErr.Error(), common.ResponseOptions{Detail: gin.H{

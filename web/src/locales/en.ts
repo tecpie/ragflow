@@ -1806,6 +1806,8 @@ This auto-tagging feature enhances retrieval by adding another layer of domain-s
       dataSourceFieldClientId: 'Client ID',
       dataSourceFieldClientSecret: 'Client Secret',
       dataSourceFieldFolderPathOptional: 'Folder Path',
+      dataSourceFieldFolderPaths: 'Folder paths',
+      dataSourceFieldIncludeSubfolders: 'Include subfolders',
       dataSourceFieldBatchSize: 'Batch Size',
       dataSourceFieldMailFolder: 'Mail Folder',
       dataSourceFieldMailboxUserIds: 'Mailbox User IDs',
@@ -2175,6 +2177,10 @@ Example: Virtual Hosted Style`,
         'Connect a SharePoint site via Microsoft Graph to sync its document libraries.',
       sharepointSiteUrlTip:
         'Full URL of the SharePoint site to index, e.g. https://contoso.sharepoint.com/sites/MySite. Requires an Azure AD app with Sites.Read.All and Files.Read.All application permissions (admin consent).',
+      sharepointFolderPathsTip:
+        'Optional: folder paths to sync (e.g., /Shared Documents/ProjectA). Leave empty to sync the entire site.',
+      sharepointIncludeSubfoldersTip:
+        'Recursively sync files inside nested subfolders.',
       azureDevOpsPatTip: 'A personal access token with the Code (Read) scope.',
       azureDevOpsBaseUrlTip:
         'The Base URL of your Azure DevOps instance (e.g. https://dev.azure.com, or http://tfs.corp.local:8080/tfs for Azure DevOps Server / closed network). Defaults to https://dev.azure.com if omitted.',
@@ -4510,6 +4516,19 @@ Best for: Documents with flowing, contextually connected content — such as boo
       gainflowFreshnessYear: 'Past year',
       gainflowApiKeyTip:
         'Required. Create an API Key at app.gainflow.ai/api-keys.',
+      battleTraining: 'battle.training',
+      battleTrainingDescription:
+        'Read the public battle.training arena API: ladder, bot, recent or live matches. No API Key required.',
+      battleTrainingOperation: 'Operation',
+      battleTrainingOperationTip:
+        'Choose ladder for rankings, bot for one bot, matches for recent matches, or live for matches in progress.',
+      battleTrainingOperationLadder: 'Ladder',
+      battleTrainingOperationBot: 'Bot',
+      battleTrainingOperationMatches: 'Recent matches',
+      battleTrainingOperationLive: 'Live matches',
+      battleTrainingBotName: 'Bot name',
+      battleTrainingBotNameTip:
+        'Required for Bot profile; optional filter for Recent matches; ignored for Ladder and Live.',
       specStreamSearch: 'SpecStream',
       specStreamSearchDescription:
         'Search the live web with the SpecStream Search API and return ranked results with titles, URLs, and snippets. An API Key is required.',
