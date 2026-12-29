@@ -3056,7 +3056,7 @@ func (s *AgentService) persistAgentRunQuestion(ctx context.Context, agentID, ses
 	if len(inputs) > 0 {
 		message["inputs"] = inputs
 	}
-	return s.api4ConversationDAO.UpdateHistory(ctx, dao.DB, sessionID, agentID, nil, dao.ConversationHistoryUpdate{Message: message})
+	return s.api4ConversationDAO.UpdateHistory(ctx, dao.DB, sessionID, agentID, nil, ConversationHistoryUpdate{Message: message})
 }
 
 func (s *AgentService) persistAgentRunSession(
@@ -3075,7 +3075,7 @@ func (s *AgentService) persistAgentRunSession(
 		return nil
 	}
 	answer, thinking, reference = filterAgentOutput(ctx, answer, thinking, reference)
-	history := dao.ConversationHistoryUpdate{}
+	history := ConversationHistoryUpdate{}
 	if agentSessionUserContent(userInput) != "" || len(agentPersistedInputs(userInput)) > 0 {
 		history.QuestionID = messageID
 	}
@@ -3644,7 +3644,7 @@ func (s *AgentService) markAgentSessionFailed(ctx context.Context, canvasID, ses
 		return
 	}
 	if err := s.api4ConversationDAO.UpdateHistory(ctx, dao.DB, sessionID, canvasID,
-		map[string]interface{}{"errors": reason}, dao.ConversationHistoryUpdate{}); err != nil {
+		map[string]interface{}{"errors": reason}, ConversationHistoryUpdate{}); err != nil {
 		common.Warn("agent run: persist failed session status failed",
 			zap.String("session_id", sessionID), zap.Error(err))
 	}

@@ -32,6 +32,7 @@ import (
 	"ragflow/internal/permission"
 	"ragflow/internal/utility"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,7 @@ type documentServiceIface interface {
 	ListSourceDirectories(ctx context.Context, kbID, parentPath string) ([]document.SourceDirectory, error)
 	ListDocumentIDsByDatasetIDWithOptions(ctx context.Context, opts dao.DocumentListOptions) ([]string, error)
 	GetDocumentFiltersByDatasetID(ctx context.Context, opts dao.DocumentListOptions) (map[string]interface{}, int64, error)
+	FilterDocumentIDsByMetadataCondition(ctx context.Context, datasetID string, condition map[string]interface{}) ([]string, common.ErrorCode, error)
 	GetMetadataByKBs(ctx context.Context, kbIDs []string) (map[string]interface{}, error)
 	GetDocumentsByAuthorID(ctx context.Context, authorID, page, pageSize int) ([]*document.DocumentResponse, int64, error)
 	GetThumbnails(ctx context.Context, docIDs []string) (map[string]string, error)
@@ -878,17 +880,11 @@ func parseDocumentListOptions(c *gin.Context, datasetID string) (dao.DocumentLis
 
 // applyDocumentMetadataFilter intersects metadata matches with the existing document scope.
 func (h *DocumentHandler) applyDocumentMetadataFilter(c *gin.Context, opts dao.DocumentListOptions) (dao.DocumentListOptions, string) {
-	// Validate that metadata_condition, when provided, is a JSON object.
-	var metadataCondition map[string]interface{}
-	if raw := strings.TrimSpace(c.Query("metadata_condition")); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &metadataCondition); err != nil {
-			return opts, fmt.Sprintf("metadata_condition must be valid JSON: %s.", raw)
-		}
-		if metadataCondition == nil {
-			return opts, "metadata_condition must be an object."
-		}
+	condition, errMsg := parseMetadataCondition(c.Query("metadata_condition"))
+	if errMsg != "" {
+		return opts, errMsg
 	}
-	conditionInput := common.ParseAndConvert(metadataCondition)
+	conditionInput := common.ParseAndConvert(condition)
 	hasCondition := conditionInput != nil && len(conditionInput.Conditions) > 0
 
 	metadata, err := parseMetadataQuery(c.Request.URL.Query())
@@ -924,13 +920,67 @@ func (h *DocumentHandler) applyDocumentMetadataFilter(c *gin.Context, opts dao.D
 	if err != nil {
 		return opts, "failed to get documents: " + err.Error()
 	}
-	candidateSet := stringSet(candidateIDs)
 
 	metadataByKey, err := h.documentService.GetMetadataByKBs(ctx, []string{opts.KbID})
 	if err != nil {
 		return opts, err.Error()
 	}
 
+	opts.DocIDs = matchDocumentIDsByMetadata(candidateIDs, metadataByKey, metadata, returnEmptyMetadata, conditionInput, hasCondition)
+	opts.DocIDFilterApplied = true
+	return opts, ""
+}
+
+// parseMetadataCondition validates that metadata_condition, when provided, is a
+// JSON object. It returns nil when the request does not filter by a condition.
+func parseMetadataCondition(raw string) (map[string]interface{}, string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, ""
+	}
+	var mc interface{}
+	if err := json.Unmarshal([]byte(raw), &mc); err != nil {
+		return nil, fmt.Sprintf("metadata_condition must be valid JSON: %s.", raw)
+	}
+	condition, ok := mc.(map[string]interface{})
+	if !ok {
+		return nil, "metadata_condition must be an object."
+	}
+
+	// Only {} and a null or empty conditions list mean no filter. The service
+	// rejects a condition that has nothing to evaluate.
+	conditions, hasConditions := condition["conditions"]
+	list, isList := conditions.([]interface{})
+	if len(condition) == 0 || (hasConditions && conditions == nil) || (isList && len(list) == 0) {
+		return nil, ""
+	}
+	return condition, ""
+}
+
+// narrowByMetadataCondition intersects the documents that match condition with
+// the requested IDs.
+func (h *DocumentHandler) narrowByMetadataCondition(ctx context.Context, opts dao.DocumentListOptions, condition map[string]interface{}) (dao.DocumentListOptions, string) {
+	conditionIDs, _, err := h.documentService.FilterDocumentIDsByMetadataCondition(ctx, opts.KbID, condition)
+	if err != nil {
+		return opts, err.Error()
+	}
+	// nil means that every document matches, an empty list that none does.
+	if conditionIDs == nil {
+		return opts, ""
+	}
+	if opts.DocIDFilterApplied {
+		requestedIDs := stringSet(opts.DocIDs)
+		conditionIDs = slices.DeleteFunc(conditionIDs, func(id string) bool { return !requestedIDs[id] })
+	}
+	opts.DocIDs = conditionIDs
+	opts.DocIDFilterApplied = true
+	return opts, ""
+}
+
+// matchDocumentIDsByMetadata returns the candidates that have one of the wanted
+// values for every key, or those without metadata when returnEmptyMetadata is set.
+func matchDocumentIDsByMetadata(candidateIDs []string, metadataByKey map[string]interface{}, metadata map[string][]string, returnEmptyMetadata bool, conditionInput *common.MetaFilterInput, hasCondition bool) []string {
+	candidateSet := stringSet(candidateIDs)
 	docIDsWithMetadata := map[string]bool{}
 	matchedIDs := map[string]bool{}
 	firstMatch := true
@@ -985,9 +1035,7 @@ func (h *DocumentHandler) applyDocumentMetadataFilter(c *gin.Context, opts dao.D
 		}
 	}
 
-	opts.DocIDs = filteredIDs
-	opts.DocIDFilterApplied = true
-	return opts, ""
+	return filteredIDs
 }
 
 // pushdownDocumentMetadataIDs asks the doc-metadata index for matching document

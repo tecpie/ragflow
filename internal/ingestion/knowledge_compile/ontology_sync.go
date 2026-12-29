@@ -33,7 +33,7 @@ import (
 // syncOntologyFromBuckets induces TBox from structure merge buckets and upserts
 // tenant ontologies when the producing template group contains an ontology
 // operator. Failures are logged and do not fail the compile batch.
-func (c *Consumer) syncOntologyFromBuckets(ctx context.Context, tenant, kb string, buckets []StructureBucket) {
+func (c *Consumer) syncOntologyFromBuckets(ctx context.Context, tenant, kb string, buckets []structureBucket) {
 	if len(buckets) == 0 || dao.DB == nil {
 		return
 	}
@@ -118,14 +118,14 @@ type ontologyTarget struct {
 // groupBucketsByOntologyTarget groups structure buckets by ontology operator
 // targets found as siblings in the same compilation-template group. Buckets
 // whose group has no kind=ontology template are skipped (no silent induction).
-func groupBucketsByOntologyTarget(ctx context.Context, tenant string, buckets []StructureBucket) []ontologyTarget {
+func groupBucketsByOntologyTarget(ctx context.Context, tenant string, buckets []structureBucket) []ontologyTarget {
 	type key struct {
 		id   string
 		name string
 	}
 	grouped := map[key]*ontologyTarget{}
 	order := make([]key, 0)
-	bucketGroups := map[key][]StructureBucket{}
+	bucketGroups := map[key][]structureBucket{}
 
 	tmplDAO := dao.NewCompilationTemplateDAO()
 	templateCache := map[string]*entity.CompilationTemplate{}
@@ -344,7 +344,7 @@ func configString(m map[string]any, key string) string {
 	}
 }
 
-func induceBucketIntoSchema(schema *ontology.InducedSchema, all []StructureBucket, b StructureBucket) {
+func induceBucketIntoSchema(schema *ontology.InducedSchema, all []structureBucket, b structureBucket) {
 	entityType := map[string]string{}
 	for _, x := range all {
 		if isRelationBucket(x) {
@@ -396,7 +396,7 @@ func induceBucketIntoSchema(schema *ontology.InducedSchema, all []StructureBucke
 	})
 }
 
-func isRelationBucket(b StructureBucket) bool {
+func isRelationBucket(b structureBucket) bool {
 	if strings.EqualFold(strings.TrimSpace(b.Type), "relation") {
 		return true
 	}

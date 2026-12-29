@@ -28,7 +28,7 @@ import (
 )
 
 func TestInduceBucketIntoSchema(t *testing.T) {
-	buckets := []StructureBucket{
+	buckets := []structureBucket{
 		{Name: "Alice", Type: "Person"},
 		{Name: "Acme", Type: "Organization"},
 		{Name: "Alice -> Acme", Type: "relation", FromEntity: "Alice", ToEntity: "Acme", RelationType: "works for"},
@@ -99,7 +99,7 @@ func TestGroupBucketsByOntologyTarget_RequiresOntologySibling(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 
-	buckets := []StructureBucket{
+	buckets := []structureBucket{
 		{Name: "Alice", Type: "Person", TemplateID: graphID, TemplateKind: "knowledge_graph"},
 		{Name: "Acme", Type: "Organization", TemplateID: graphID, TemplateKind: "knowledge_graph"},
 	}
@@ -133,7 +133,7 @@ func TestGroupBucketsByOntologyTarget_SkipOntologyOperatorProducts(t *testing.T)
 		t.Fatalf("insert: %v", err)
 	}
 
-	buckets := []StructureBucket{
+	buckets := []structureBucket{
 		{Name: "城南变", Type: "变电站", TemplateID: ontoID, TemplateKind: "ontology"},
 	}
 	targets := groupBucketsByOntologyTarget(t.Context(), tenant, buckets)
@@ -157,7 +157,7 @@ func TestGroupBucketsByOntologyTarget_SkipWithoutOntologyOperator(t *testing.T) 
 		t.Fatalf("insert: %v", err)
 	}
 
-	buckets := []StructureBucket{
+	buckets := []structureBucket{
 		{Name: "Alice", Type: "Person", TemplateID: graphID, TemplateKind: "knowledge_graph"},
 	}
 	targets := groupBucketsByOntologyTarget(t.Context(), tenant, buckets)
@@ -180,7 +180,7 @@ func TestGroupBucketsByOntologyTarget_SkipUngroupedTemplate(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 
-	buckets := []StructureBucket{
+	buckets := []structureBucket{
 		{Name: "Alice", Type: "Person", TemplateID: graphID},
 	}
 	targets := groupBucketsByOntologyTarget(t.Context(), tenant, buckets)

@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -35,6 +36,8 @@ import (
 	"ragflow/internal/permission"
 	servercfg "ragflow/internal/server"
 )
+
+var invalidMCPFunctionChar = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
 // buildAgentMCPTools binds the saved tool selection to servers the canvas can use.
 // Discovery happens when configuring the server; execution uses those schemas.
@@ -58,7 +61,6 @@ func buildAgentMCPTools(ctx context.Context, db *gorm.DB, raw any, timeout time.
 	}
 	var tools []einotool.BaseTool
 	displayNames := make(map[string]string)
-	toolIndex := 0
 	for _, selection := range selections {
 		if len(selection.Tools) == 0 {
 			continue
@@ -137,18 +139,21 @@ func buildAgentMCPTools(ctx context.Context, db *gorm.DB, raw any, timeout time.
 			descriptor := selection.Tools[name]
 			metaName := strings.TrimSpace(descriptor.Name)
 			descriptor.Name = name
-			indexedName := fmt.Sprintf("%s_%d", name, toolIndex)
 			adapter := agenttool.NewMCPToolAdapterWithOptions(descriptor, mcpclient.CallOptions{
 				URL: server.URL, ServerType: server.ServerType, Headers: headers, Variables: variables, Timeout: timeout,
 				AllowPrivateHosts: allowPrivateHosts,
 			})
-			adapter.SetVisibleName(indexedName)
+			// Keep the full index within OpenAI's 64-character limit so tools
+			// remain distinct even when their normalized prefixes match.
+			suffix := fmt.Sprintf("_%d", len(tools))
+			base := invalidMCPFunctionChar.ReplaceAllString(name, "_")
+			visible := base[:min(len(base), 64-len(suffix))] + suffix
+			adapter.SetVisibleName(visible)
 			display := metaName
 			if display == "" {
 				display = name
 			}
-			displayNames[indexedName] = display
-			toolIndex++
+			displayNames[visible] = display
 			tools = append(tools, adapter)
 		}
 	}
