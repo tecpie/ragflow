@@ -25,7 +25,6 @@ export const enum CompilationTemplateKind {
   MindMap = 'mind_map',
   SessionGraph = 'session_graph',
   SessionEssence = 'session_essence',
-  Ontology = 'ontology',
   MemoryFacts = 'memory_facts',
   MemoryNotes = 'memory_notes',
 }

@@ -20,10 +20,8 @@ import { Button } from '@/components/ui/button';
 import { Form } from '@/components/ui/form';
 import { CompilationTemplateKind } from '@/constants/compilation';
 import { ICompilationTemplateBuiltin } from '@/interfaces/database/compilation-template';
-import { Plus } from 'lucide-react';
 import {
   FormEvent,
-  MouseEvent,
   ReactNode,
   useCallback,
   useEffect,
@@ -31,17 +29,19 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useFieldArray, useWatch } from 'react-hook-form';
+import { FieldErrors, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 
 import { BlueprintSection } from './components/blueprint-section';
+import { GroupTemplateSwitcher } from './components/group-template-switcher';
 import { CompilationTemplateEditorSidebar } from './sidebar';
 import { JsonPreview } from './components/json-preview';
 import { TemplateConfiguration } from './components/template-configuration';
 import { CompilationTemplateEditorView } from './constant';
 import { CompilationTemplateGroupSaveResult } from './hooks/use-compilation-template-group-submit';
 import { useEditNextCompilationTemplateGroup } from './hooks/use-edit-next-compilation-template-group';
-import { buildConfigFromBuiltin } from './utils';
+import { useGroupTemplateEditor } from './hooks/use-group-template-editor';
+import { FormSchemaType } from './schema';
 import {
   draftFromSections,
   OntologySection,
@@ -80,20 +80,9 @@ type CompilationTemplateGroupEditorProps = {
   onSidebarCollapse?: () => void;
 };
 
-function unusedTemplateName(label: string, names: string[]) {
-  if (!names.includes(label)) {
-    return label;
-  }
-  let suffix = 2;
-  while (names.includes(`${label}(${suffix})`)) {
-    suffix += 1;
-  }
-  return `${label}(${suffix})`;
-}
-
-// Shared body of the edit-next route page and the create dialog: template tabs,
-// secondary navigation, configuration/JSON content, and the cancel/save footer.
-// The parent must give it a bounded-height flex column to fill.
+// Shared body of the edit-next route page and the create dialog: secondary
+// navigation, configuration/JSON content, and the cancel/save footer. The
+// parent must give it a bounded-height flex column to fill.
 export function CompilationTemplateGroupEditor({
   id,
   lockedTemplate,
@@ -111,27 +100,29 @@ export function CompilationTemplateGroupEditor({
       lockedTemplate,
       onSuccess,
     });
-  const { append, remove } = useFieldArray({
-    control: form.control,
-    name: 'templates',
-    keyName: 'fieldId',
-  });
-  const templates = useWatch({ control: form.control, name: 'templates' });
-  const templateList = templates ?? [];
-  const [selectedTemplateIndex, setSelectedTemplateIndex] = useState(0);
   const [activeView, setActiveView] = useState(
     CompilationTemplateEditorView.Configuration,
   );
+  const {
+    templateList,
+    selectedTemplateIndex,
+    nextKind,
+    handleSelectTemplate,
+    handleAddTemplate,
+    handleRemoveTemplate,
+    revealInvalidTemplate,
+  } = useGroupTemplateEditor({ form, kindOptions, builtins });
+
+  const selectedKind = useWatch({
+    control: form.control,
+    name: `templates.${selectedTemplateIndex}.kind`,
+  });
+  const templateName = useWatch({
+    control: form.control,
+    name: `templates.${selectedTemplateIndex}.name`,
+  });
   const allFormValues = useWatch({ control: form.control });
 
-  useEffect(() => {
-    if (selectedTemplateIndex > templateList.length - 1) {
-      setSelectedTemplateIndex(Math.max(0, templateList.length - 1));
-    }
-  }, [selectedTemplateIndex, templateList.length]);
-
-  const selectedKind = templateList[selectedTemplateIndex]?.kind;
-  const templateName = templateList[selectedTemplateIndex]?.name;
   const isArtifacts = selectedKind === CompilationTemplateKind.Artifacts;
   const isOntology = selectedKind === CompilationTemplateKind.Ontology;
 
@@ -145,7 +136,31 @@ export function CompilationTemplateGroupEditor({
   // The service rejects an ontology template whose cross-references do not
   // resolve, and that rejection arrives with nothing on screen (see the schema
   // refinement). Computing the same findings here is what lets the footer say
-  // WHY the save is blocked instead of leaving a dead button.
+  // WHY the save is blocked instead of leaving a dead button. Scan every
+  // template so switching away from the ontology canvas cannot hide the block.
+  const ontologyIssues = useMemo(() => {
+    const ontologyTemplate = templateList.find(
+      (template) => template.kind === CompilationTemplateKind.Ontology,
+    );
+    if (!ontologyTemplate) {
+      return [];
+    }
+    const entitySection = ontologyTemplate.config?.entity as
+      | OntologySection
+      | undefined;
+    const relationSection = ontologyTemplate.config?.relation as
+      | OntologySection
+      | undefined;
+    // A modeled-TBox template binds ontology_id and does not declare classes
+    // on the template itself. The canvas validator only applies once the
+    // template carries an entity declaration.
+    if (!entitySection?.fields?.length) {
+      return [];
+    }
+    return validateDraft(draftFromSections(entitySection, relationSection));
+  }, [templateList]);
+
+  // Undo still applies to the canvas currently on screen.
   const entitySection = useWatch({
     control: form.control,
     name: `templates.${selectedTemplateIndex}.config.entity`,
@@ -154,18 +169,6 @@ export function CompilationTemplateGroupEditor({
     control: form.control,
     name: `templates.${selectedTemplateIndex}.config.relation`,
   }) as OntologySection | undefined;
-  const ontologyIssues = useMemo(() => {
-    if (!isOntology) {
-      return [];
-    }
-    // A modeled-TBox template binds ontology_id and does not declare classes
-    // on the template itself. The canvas validator only applies once the
-    // template carries an entity declaration.
-    if (!entitySection?.fields?.length) {
-      return [];
-    }
-    return validateDraft(draftFromSections(entitySection, relationSection));
-  }, [entitySection, relationSection, isOntology]);
 
   /**
    * Undo/redo over the two ontology sections.
@@ -250,31 +253,17 @@ export function CompilationTemplateGroupEditor({
   // has to appear the moment a field changes, not on the next unrelated render.
   const isDirty = form.formState.isDirty;
 
-  const usedKinds = new Set(
-    templateList.map((item) => item.kind).filter((kind) => Boolean(kind)),
+  const handleInvalid = useCallback(
+    (errors: FieldErrors<FormSchemaType>) => {
+      revealInvalidTemplate(errors);
+      setActiveView(CompilationTemplateEditorView.Configuration);
+    },
+    [revealInvalidTemplate],
   );
-  const hasWiki = usedKinds.has(CompilationTemplateKind.Artifacts);
-  const hasOtherKind = templateList.some(
-    (item) => item.kind && item.kind !== CompilationTemplateKind.Artifacts,
-  );
-  const nextKind = hasWiki
-    ? undefined
-    : kindOptions.find((option) => {
-        if (usedKinds.has(option.value)) {
-          return false;
-        }
-        if (
-          hasOtherKind &&
-          option.value === CompilationTemplateKind.Artifacts
-        ) {
-          return false;
-        }
-        return true;
-      });
 
   const handleSave = useMemo(
-    () => form.handleSubmit(onSubmit),
-    [form, onSubmit],
+    () => form.handleSubmit(onSubmit, handleInvalid),
+    [form, handleInvalid, onSubmit],
   );
 
   const handleSubmit = useCallback(
@@ -284,50 +273,6 @@ export function CompilationTemplateGroupEditor({
     },
     [handleSave],
   );
-
-  const handleSelectTemplate = useCallback(
-    (event: MouseEvent<HTMLButtonElement>) => {
-      const index = Number(event.currentTarget.dataset.index);
-      if (Number.isInteger(index)) {
-        setSelectedTemplateIndex(index);
-      }
-    },
-    [],
-  );
-
-  const handleAddTemplate = useCallback(() => {
-    if (!nextKind) {
-      return;
-    }
-    const builtin = builtins.find((item) => item.kind === nextKind.value);
-    if (!builtin) {
-      return;
-    }
-    const current = form.getValues('templates') ?? [];
-    append({
-      name: unusedTemplateName(
-        nextKind.label,
-        current.map((item) => item.name),
-      ),
-      description: '',
-      kind: nextKind.value,
-      config: buildConfigFromBuiltin(builtin, nextKind.value),
-    });
-    setSelectedTemplateIndex(current.length);
-  }, [append, builtins, form, nextKind]);
-
-  const handleRemoveTemplate = useCallback(() => {
-    const current = form.getValues('templates') ?? [];
-    if (current.length <= 1) {
-      return;
-    }
-    const nextIndex =
-      selectedTemplateIndex >= current.length - 1
-        ? selectedTemplateIndex - 1
-        : selectedTemplateIndex;
-    remove(selectedTemplateIndex);
-    setSelectedTemplateIndex(nextIndex);
-  }, [form, remove, selectedTemplateIndex]);
 
   return (
     <>
@@ -345,44 +290,6 @@ export function CompilationTemplateGroupEditor({
       })}
       <Form {...form}>
         <form className="flex-1 min-h-0 flex flex-col" onSubmit={handleSubmit}>
-          <div className="shrink-0 px-5 py-3 border-b border-border-button flex items-center gap-2 flex-wrap">
-            {templateList.map((template, index) => (
-              <Button
-                key={template.id || `${template.kind}-${index}`}
-                type="button"
-                size="sm"
-                variant={index === selectedTemplateIndex ? 'default' : 'outline'}
-                data-index={index}
-                onClick={handleSelectTemplate}
-              >
-                {template.name?.trim() ||
-                  kindOptions.find((option) => option.value === template.kind)
-                    ?.label ||
-                  String(index + 1)}
-              </Button>
-            ))}
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!nextKind}
-              onClick={handleAddTemplate}
-            >
-              <Plus />
-              {t('common.add')}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="danger"
-              className="ml-auto"
-              disabled={templateList.length <= 1}
-              onClick={handleRemoveTemplate}
-            >
-              {t('common.remove')}
-            </Button>
-          </div>
-
           <div className="flex min-h-0 flex-1">
             {!sidebarCollapsed && (
               <CompilationTemplateEditorSidebar
@@ -402,6 +309,20 @@ export function CompilationTemplateGroupEditor({
                   // mostly hidden behind them. Every other kind keeps the
                   // reading column.
                   contentClassName={isOntology ? 'max-w-none' : undefined}
+                  header={
+                    lockedTemplate ? undefined : (
+                      <GroupTemplateSwitcher
+                        templates={templateList}
+                        kindOptions={kindOptions}
+                        selectedIndex={selectedTemplateIndex}
+                        canAdd={Boolean(nextKind)}
+                        canRemove={templateList.length > 1}
+                        onSelect={handleSelectTemplate}
+                        onAdd={handleAddTemplate}
+                        onRemove={handleRemoveTemplate}
+                      />
+                    )
+                  }
                   actions={
                     <>
                       {ontologyIssues.length > 0 && (
@@ -445,7 +366,7 @@ export function CompilationTemplateGroupEditor({
                     <JsonPreview value={allFormValues} />
                   ) : (
                     <TemplateConfiguration
-                      key={selectedTemplateIndex}
+                      key={`${selectedTemplateIndex}-${selectedKind ?? ''}`}
                       form={form}
                       builtins={builtins}
                       kindOptions={kindOptions}
