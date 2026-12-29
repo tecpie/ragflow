@@ -36,7 +36,6 @@ import (
 	"ragflow/internal/service/nlp"
 	serviceontology "ragflow/internal/service/ontology"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -237,6 +236,8 @@ func Run(ctx context.Context, serverName string, arguments *bootstrap.ServerArgs
 		c.Abort()
 	}))
 
+	router.ApplyDesktopSecurityMiddleware(ginEngine)
+
 	// Setup routes
 	r.Setup(ginEngine)
 
@@ -245,8 +246,9 @@ func Run(ctx context.Context, serverName string, arguments *bootstrap.ServerArgs
 	requestCtx, cancelRequests := newRequestContext(ctx)
 	defer cancelRequests()
 
-	// Create HTTP server with timeouts to prevent slow clients from blocking shutdown
-	addr := fmt.Sprintf(":%d", apiServerConfig.HTTPPort)
+	// Desktop is a single-machine app: the API listens on loopback only, never
+	// on 0.0.0.0 where the whole LAN could reach it.
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(apiServerConfig.HTTPPort))
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           ginEngine,
@@ -271,6 +273,7 @@ func Run(ctx context.Context, serverName string, arguments *bootstrap.ServerArgs
 		return fmt.Errorf("listen API server on %s: %w", addr, err)
 	}
 	defer apiListener.Close()
+	bootstrap.SetDesktopBoundAPIAddr(apiListener.Addr().String())
 
 	errorChannel := make(chan error, 2)
 
@@ -286,7 +289,9 @@ func Run(ctx context.Context, serverName string, arguments *bootstrap.ServerArgs
 
 		mcpCloser = mcpHandler
 		defer mcpHandler.Close()
-		mcpAddr := net.JoinHostPort(strings.Trim(mcpConfig.Host, "[]"), strconv.Itoa(mcpConfig.Port))
+		// MCP on desktop also binds loopback regardless of mcp.host so a local
+		// tool bridge is not exposed to the network without TLS.
+		mcpAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(mcpConfig.Port))
 		mcpListener, err = net.Listen("tcp", mcpAddr)
 		if err != nil {
 			return fmt.Errorf("listen MCP server on %s: %w", mcpAddr, err)

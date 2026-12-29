@@ -390,6 +390,10 @@ func (s *ModelCallService) AudioSpeechStream(ctx context.Context, modelRef strin
 	return common.CodeSuccess, nil
 }
 
+func ocrFileFailoverCanRetry(err error) bool {
+	return !errors.Is(err, modelModule.ErrPaddleOCRNoReplay) && AuxChatFailoverCanRetry(err)
+}
+
 func (s *ModelCallService) OCRFile(ctx context.Context, modelRef string, content []byte, url *string, config *modelModule.OCRConfig) (*modelModule.OCRFileResponse, common.ErrorCode, error) {
 	tenantID, code, err := s.tenantIDForRequest(ctx)
 	if err != nil {
@@ -420,7 +424,7 @@ func (s *ModelCallService) OCRFile(ctx context.Context, modelRef string, content
 			return nil
 		},
 		func(m *modelModule.OCRModel) string { return m.ModelID },
-		AuxChatFailoverCanRetry)
+		ocrFileFailoverCanRetry)
 	if err != nil {
 		return nil, callCode, err
 	}
