@@ -130,12 +130,114 @@ type RunTaskRequest struct {
 	// does not expose a 1:1 knob; callers embed vision guidance in
 	// Instruction. Kept here for logging / future SDK wiring.
 	UseVision bool
+
+	// ExtractInstruction, when non-empty, asks the runtime to run a
+	// structured `Sessions.Extract` on the SAME session right after
+	// the agent loop, but only when the agent's Message is not already
+	// JSON. `Sessions.Execute` returns a prose summary, so this
+	// follow-up call is the only way to obtain structured output while
+	// keeping the page state the agent navigated to.
+	ExtractInstruction string
+	// ExtractSchema is the JSON schema for that follow-up extract.
+	// Required together with ExtractInstruction.
+	ExtractSchema map[string]any
+}
+
+// RunTaskResult is the structured outcome of StagehandInvoker.RunTask.
+//
+// It exposes the fields stagehand returns for an `agentExecute`
+// call (stagehand-go v3.21.1 `SessionExecuteResponseDataResult`), so
+// canvas nodes can consume the agent's final answer plus its step
+// trace instead of only the prose summary.
+//
+// Note: `Sessions.Execute` has NO dedicated structured-data field.
+// The agent's final answer only exists as Message (optionally holding
+// JSON the caller parses); the only typed surface in the SDK is
+// `Sessions.Extract` (`Data.Result`, see RunExtract).
+type RunTaskResult struct {
+	// Message is the agent's final message (`data.result.message`).
+	// It backs the legacy `content` output.
+	Message string
+	// Actions is the per-step agent trace (`data.result.actions`).
+	Actions []RunTaskAction
+	// Metadata is free-form agent metadata (`data.result.metadata`).
+	Metadata map[string]any
+	// Usage is the token / time accounting (`data.result.usage`).
+	Usage RunTaskUsage
+	// Completed mirrors `data.result.completed`.
+	Completed bool
+	// Success mirrors `data.result.success`.
+	Success bool
+	// Extracted is the structured payload of the follow-up
+	// `Sessions.Extract` call (see RunTaskRequest.ExtractInstruction).
+	// Nil when no follow-up ran (Message was already JSON, or the
+	// caller did not ask for one).
+	Extracted any
+	// ExtractError records a failed follow-up extract. The agent run
+	// itself succeeded, so this is reported next to Message instead of
+	// failing the whole call.
+	ExtractError string
+}
+
+// RunTaskAction is one step of the agent loop
+// (stagehand-go `SessionExecuteResponseDataResultAction`).
+type RunTaskAction struct {
+	Type          string
+	Action        string
+	Instruction   string
+	PageText      string
+	PageURL       string
+	Reasoning     string
+	TaskCompleted bool
+	TimeMs        float64
+}
+
+// RunTaskUsage mirrors
+// stagehand-go `SessionExecuteResponseDataResultUsage`.
+type RunTaskUsage struct {
+	InferenceTimeMs   float64
+	InputTokens       float64
+	OutputTokens      float64
+	CachedInputTokens float64
+	ReasoningTokens   float64
+}
+
+// newRunTaskResult flattens the SDK response into the component-side
+// result struct.
+func newRunTaskResult(res stagehand.SessionExecuteResponseDataResult) RunTaskResult {
+	actions := make([]RunTaskAction, 0, len(res.Actions))
+	for _, a := range res.Actions {
+		actions = append(actions, RunTaskAction{
+			Type:          a.Type,
+			Action:        a.Action,
+			Instruction:   a.Instruction,
+			PageText:      a.PageText,
+			PageURL:       a.PageURL,
+			Reasoning:     a.Reasoning,
+			TaskCompleted: a.TaskCompleted,
+			TimeMs:        a.TimeMs,
+		})
+	}
+	return RunTaskResult{
+		Message:  res.Message,
+		Actions:  actions,
+		Metadata: res.Metadata,
+		Usage: RunTaskUsage{
+			InferenceTimeMs:   res.Usage.InferenceTimeMs,
+			InputTokens:       res.Usage.InputTokens,
+			OutputTokens:      res.Usage.OutputTokens,
+			CachedInputTokens: res.Usage.CachedInputTokens,
+			ReasoningTokens:   res.Usage.ReasoningTokens,
+		},
+		Completed: res.Completed,
+		Success:   res.Success,
+	}
 }
 
 // StagehandInvoker is the abstraction BrowserComponent depends on.
 // Tests substitute a fake; production uses `DefaultRuntime`.
 type StagehandInvoker interface {
-	RunTask(ctx context.Context, req RunTaskRequest) (message string, err error)
+	RunTask(ctx context.Context, req RunTaskRequest) (RunTaskResult, error)
 	RunExtract(ctx context.Context, req RunExtractRequest) (rawJSON string, err error)
 }
 
@@ -386,25 +488,25 @@ func (r *stagehandRuntime) enforceLRUCap() {
 //  2. Sessions.Start (browser, model, launch options).
 //  3. defer Sessions.End.
 //  4. Sessions.Execute (instruction, max-steps).
-//  5. Return the agent's final message text.
+//  5. Return the agent result (final message + step trace + usage).
 //
 // Multi-tenant isolation: a request with key K hits only the
 // cached client for K (or builds one). Other tenants' clients are
 // unaffected.
-func (r *stagehandRuntime) RunTask(ctx context.Context, req RunTaskRequest) (string, error) {
+func (r *stagehandRuntime) RunTask(ctx context.Context, req RunTaskRequest) (RunTaskResult, error) {
 	if req.Instruction == "" {
-		return "", errors.New("stagehand runtime: Instruction is required")
+		return RunTaskResult{}, errors.New("stagehand runtime: Instruction is required")
 	}
 	if req.ModelName == "" {
-		return "", errors.New("stagehand runtime: ModelName is required")
+		return RunTaskResult{}, errors.New("stagehand runtime: ModelName is required")
 	}
 	if req.APIKey == "" {
-		return "", errors.New("stagehand runtime: APIKey is required (stagehand local mode requires MODEL_API_KEY)")
+		return RunTaskResult{}, errors.New("stagehand runtime: APIKey is required (stagehand local mode requires MODEL_API_KEY)")
 	}
 
 	client, release, err := r.leaseClient(req)
 	if err != nil {
-		return "", fmt.Errorf("stagehand runtime: client: %w", err)
+		return RunTaskResult{}, fmt.Errorf("stagehand runtime: client: %w", err)
 	}
 	defer release()
 
@@ -446,7 +548,7 @@ func (r *stagehandRuntime) RunTask(ctx context.Context, req RunTaskRequest) (str
 		Browser:   browser,
 	})
 	if err != nil {
-		return "", fmt.Errorf("stagehand runtime: Sessions.Start: %w", err)
+		return RunTaskResult{}, fmt.Errorf("stagehand runtime: Sessions.Start: %w", err)
 	}
 	sessionID := startResp.Data.SessionID
 	defer func() {
@@ -485,18 +587,61 @@ func (r *stagehandRuntime) RunTask(ctx context.Context, req RunTaskRequest) (str
 		},
 	})
 	if err != nil {
-		return "", fmt.Errorf("stagehand runtime: Sessions.Execute: %w", err)
+		return RunTaskResult{}, fmt.Errorf("stagehand runtime: Sessions.Execute: %w", err)
 	}
 
 	if !execResp.Success || !execResp.Data.Result.Success {
 		// Surface a clear error so the canvas engine can branch on
 		// the failure. The agent's own `Message` is included for
 		// debugging.
-		return "", fmt.Errorf("stagehand runtime: agent did not succeed (success=%v, completed=%v, message=%q)",
+		return RunTaskResult{}, fmt.Errorf("stagehand runtime: agent did not succeed (success=%v, completed=%v, message=%q)",
 			execResp.Data.Result.Success, execResp.Data.Result.Completed, execResp.Data.Result.Message)
 	}
 
-	return execResp.Data.Result.Message, nil
+	result := newRunTaskResult(execResp.Data.Result)
+
+	// Structured follow-up: Execute only returns a prose summary, so
+	// when the caller wants structured data and the summary is not
+	// JSON, re-ask against the page the agent left open (same session,
+	// no re-navigation). Failures are reported, not fatal: the agent
+	// run itself already succeeded.
+	if req.ExtractInstruction != "" && req.ExtractSchema != nil && !stagehandIsJSONText(result.Message) {
+		extractResp, xerr := client.Sessions.Extract(ctx, sessionID, stagehand.SessionExtractParams{
+			Instruction: stagehand.String(req.ExtractInstruction),
+			Options: stagehand.SessionExtractParamsOptions{
+				Model: stagehandExtractModelConfig(RunExtractRequest{
+					ModelName: req.ModelName,
+					BaseURL:   req.BaseURL,
+					APIKey:    req.APIKey,
+				}),
+			},
+			Schema: req.ExtractSchema,
+		})
+		switch {
+		case xerr != nil:
+			result.ExtractError = fmt.Sprintf("Sessions.Extract: %v", xerr)
+		case !extractResp.Success:
+			result.ExtractError = fmt.Sprintf("Sessions.Extract: success=false (data=%+v)", extractResp.Data)
+		default:
+			result.Extracted = extractResp.Data.Result
+		}
+	}
+
+	return result, nil
+}
+
+// stagehandIsJSONText reports whether text is a bare JSON object/array.
+// Markdown-fenced JSON is deliberately not unwrapped here: the caller
+// does that when it builds the `result` output.
+func stagehandIsJSONText(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	if !strings.HasPrefix(text, "{") && !strings.HasPrefix(text, "[") {
+		return false
+	}
+	return json.Valid([]byte(text))
 }
 
 func stagehandExecuteModelConfig(req RunTaskRequest) *stagehand.SessionExecuteParamsAgentConfigModelGenericModelConfigObject {

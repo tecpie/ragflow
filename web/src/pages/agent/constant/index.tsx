@@ -1620,6 +1620,10 @@ export const initialBrowserValues = {
   outputs: {
     content: { type: 'string', value: '' },
     downloaded_files: { type: 'Array<Object>', value: [] },
+    result: { type: 'object', value: {} },
+    actions: { type: 'Array<Object>', value: [] },
+    success: { type: 'boolean', value: true },
+    extract_error: { type: 'string', value: '' },
   },
 };
 
