@@ -352,6 +352,10 @@ func (b *BrowserComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map[s
 		(b.param.PersistSession != nil && *b.param.PersistSession)
 
 	var content string
+	var result any = ""
+	actions := []map[string]any{}
+	success := true
+	extractError := ""
 	if needAgent {
 		taskReq := RunTaskRequest{
 			TenantID:    tenantID,
@@ -364,6 +368,11 @@ func (b *BrowserComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map[s
 			Headless:    b.param.Headless,
 			CDPURL:      "",
 			UseVision:   useVision,
+			// The agent loop ends with a prose summary, so ask for one
+			// structured extract on the page it left open. Skipped by
+			// the runtime when the summary is already JSON.
+			ExtractInstruction: instruction,
+			ExtractSchema:      map[string]any{"type": "string"},
 		}
 		if useCDP {
 			taskReq.CDPURL = cdpURL
@@ -374,11 +383,19 @@ func (b *BrowserComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map[s
 			taskReq.UserDataDir = profileDir
 			taskReq.PreserveUserDataDir = true
 		}
-		content, err = invoker.RunTask(ctx, taskReq)
-		if err != nil {
+		taskResult, terr := invoker.RunTask(ctx, taskReq)
+		if terr != nil {
 			return nil, fmt.Errorf("browser: stagehand task (model=%q, base_url=%s): %w",
-				taskReq.ModelName, browserBaseURLForLog(taskReq.BaseURL), err)
+				taskReq.ModelName, browserBaseURLForLog(taskReq.BaseURL), terr)
 		}
+		content = taskResult.Message
+		result = browserStructuredResult(content)
+		if taskResult.Extracted != nil {
+			result = browserExtractedResult(taskResult.Extracted)
+		}
+		actions = browserActionTraces(taskResult.Actions)
+		success = taskResult.Success
+		extractError = taskResult.ExtractError
 	} else {
 		req := RunExtractRequest{
 			TenantID:    tenantID,
@@ -400,6 +417,7 @@ func (b *BrowserComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map[s
 		if err = json.Unmarshal([]byte(rawJSON), &content); err != nil {
 			return nil, fmt.Errorf("browser: unmarshal extract result: %w", err)
 		}
+		result = browserStructuredResult(content)
 	}
 
 	return map[string]any{
@@ -410,7 +428,95 @@ func (b *BrowserComponent) Invoke(ctx context.Context, db *gorm.DB, inputs map[s
 		"size":             len(content),
 		"model_id":         b.param.LLMID,
 		"prompt":           prompts,
+		"result":           result,
+		"actions":          actions,
+		"success":          success,
+		"extract_error":    extractError,
 	}, nil
+}
+
+// browserExtractedResult normalizes the in-session Sessions.Extract
+// payload. The schema is `{"type":"string"}`, so the payload is a JSON
+// string that may itself hold the contract object.
+func browserExtractedResult(payload any) any {
+	text, ok := payload.(string)
+	if !ok {
+		return payload
+	}
+	return browserStructuredResult(text)
+}
+
+// browserActionPageTextLimit caps the pageText copied into the
+// `actions` output. Each step's DOM snapshot can be tens of KB and the
+// canvas only needs enough to debug a run.
+const browserActionPageTextLimit = 2000
+
+// browserActionTraces flattens the stagehand step trace into
+// JSON-serializable maps for the `actions` output.
+func browserActionTraces(actions []RunTaskAction) []map[string]any {
+	out := make([]map[string]any, 0, len(actions))
+	for _, a := range actions {
+		out = append(out, map[string]any{
+			"type":           a.Type,
+			"action":         a.Action,
+			"instruction":    a.Instruction,
+			"reasoning":      a.Reasoning,
+			"page_url":       a.PageURL,
+			"page_text":      truncateText(a.PageText, browserActionPageTextLimit),
+			"task_completed": a.TaskCompleted,
+			"time_ms":        a.TimeMs,
+		})
+	}
+	return out
+}
+
+// browserStructuredResult turns the agent's final text into the
+// `result` output: the decoded JSON object/array when the text (bare or
+// wrapped in a Markdown code fence) is JSON, otherwise the raw text.
+func browserStructuredResult(raw string) any {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return ""
+	}
+	if fenced, ok := stripJSONCodeFence(text); ok {
+		text = fenced
+	}
+	if !strings.HasPrefix(text, "{") && !strings.HasPrefix(text, "[") {
+		return raw
+	}
+	var out any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		return raw
+	}
+	return out
+}
+
+// stripJSONCodeFence unwraps a Markdown code fence (``` / ```json).
+func stripJSONCodeFence(text string) (string, bool) {
+	if !strings.HasPrefix(text, "```") {
+		return "", false
+	}
+	_, rest, ok := strings.Cut(text, "\n")
+	if !ok {
+		return "", false
+	}
+	body, _, ok := strings.Cut(rest, "```")
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(body), true
+}
+
+// truncateText cuts s to at most limit runes, appending an ellipsis.
+func truncateText(s string, limit int) string {
+	if limit <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	return string(runes[:limit]) + "…"
 }
 
 func sanitizeProfileSegment(raw string) string {
@@ -512,13 +618,17 @@ func (b *BrowserComponent) GetInputForm() map[string]any {
 // Outputs returns the response surface.
 func (b *BrowserComponent) Outputs() map[string]string {
 	return map[string]string{
-		"content":          "Extracted plain text (Sessions.Extract result with schema {\"type\":\"string\"}).",
+		"content":          "Agent's final message text (also the plain-text view of the structured result).",
 		"downloaded_files": "Downloaded file descriptors (currently [] until download harvest is wired).",
 		"url":              "Go-native compat key; always \"\".",
 		"status":           "Go-native compat key; always 0.",
 		"size":             "Bytes in content.",
 		"model_id":         "Resolved llm_id (echoed back).",
 		"prompt":           "Resolved prompts (echoed back).",
+		"result":           "Structured agent output: the decoded JSON object/array when content is JSON, otherwise the raw text.",
+		"actions":          "Per-step agent trace: type/action/instruction/reasoning/page_url/page_text(≤2000 chars)/task_completed/time_ms.",
+		"success":          "Whether the stagehand agent reported success.",
+		"extract_error":    "Non-fatal error of the follow-up structured extract (empty when it succeeded or was skipped).",
 	}
 }
 

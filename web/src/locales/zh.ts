@@ -4193,6 +4193,9 @@ NER：使用 spaCy NER 和基于规则的关键词提取来抽取 Entities 和 R
       datacircleSortProvider: '提供商',
       docGenerator: '文档生成器',
       docGeneratorDescription: `从 Markdown 内容生成文件。`,
+      browser: '浏览器',
+      browserDescription:
+        '自动化浏览器任务。支持模型配置与提示词驱动的操作。上传来源支持文件 ID 与 URL，下载的文件可保存到目标文件夹。',
       subtitle: '副标题',
       logoImage: '标志图片',
       logoPosition: '标志位置',
