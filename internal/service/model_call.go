@@ -77,7 +77,7 @@ func (s *ModelCallService) ChatToModel(ctx context.Context, modelRef string, mes
 			attempt := *config
 			var invErr error
 			if sender == nil {
-				response, invErr = chatModel.ChatWithMessages(ctx, messages, &attempt, usage)
+				response, invErr = chatModel.ChatWithMessages(ctx, messages, &attempt, usage, modelModule.ModelCallTaskExternalModelAPI)
 				if invErr == nil && response == nil {
 					return errors.New("empty chat response")
 				}
@@ -91,7 +91,7 @@ func (s *ModelCallService) ChatToModel(ctx context.Context, modelRef string, mes
 				invErr = chatModel.ChatStreamlyWithSender(ctx, messages, &attempt, usage, func(content, reasoning *string) error {
 					delivered = true
 					return sender(content, reasoning)
-				})
+				}, modelModule.ModelCallTaskExternalModelAPI)
 			}
 			if invErr != nil {
 				return invErr
@@ -107,6 +107,46 @@ func (s *ModelCallService) ChatToModel(ctx context.Context, modelRef string, mes
 		return nil, callCode, err
 	}
 	return response, common.CodeSuccess, nil
+}
+
+// ChatToModelWithMessages sends messages to the model selected by modelRef.
+func (s *ModelCallService) ChatToModelWithMessages(ctx context.Context, modelRef string, messages []modelModule.Message, config *modelModule.ChatConfig, usage *common.ModelUsage) (*modelModule.ChatResponse, common.ErrorCode, error) {
+	return s.ChatToModel(ctx, modelRef, messages, config, usage, nil)
+}
+
+func (s *ModelCallService) ChatToModelStreamWithSender(ctx context.Context, modelRef string, messages []modelModule.Message, config *modelModule.ChatConfig, usage *common.ModelUsage, sender func(*string, *string) error) (common.ErrorCode, error) {
+	tenantID, code, err := s.tenantIDForRequest(ctx)
+	if err != nil {
+		return code, err
+	}
+	if config == nil {
+		config = &modelModule.ChatConfig{}
+	}
+	delivered := false
+	wrappedSender := func(status, msg *string) error {
+		delivered = true
+		return sender(status, msg)
+	}
+	callCode := common.CodeNotFound
+	err = dao.InvokeWithGroupFailover(ctx, dao.DB, tenantID, entity.ModelTypeChat, modelRef,
+		func(ctx context.Context) (*modelModule.ChatModel, error) {
+			return s.modelFactory.NewChatModel(permission.WithTenantID(ctx, tenantID), modelRef)
+		}, nil,
+		func(ctx context.Context, chatModel *modelModule.ChatModel) error {
+			populateModelUsage(ctx, usage, chatModel.Info(), chatModel.APIConfig, tenantID)
+			callCode = common.CodeServerError
+			if invErr := chatModel.ChatStreamlyWithSender(ctx, messages, config, usage, wrappedSender, modelModule.ModelCallTaskExternalModelAPI); invErr != nil {
+				return invErr
+			}
+			callCode = common.CodeSuccess
+			return nil
+		},
+		func(m *modelModule.ChatModel) string { return m.ModelID },
+		func(err error) bool { return !delivered && AuxChatFailoverCanRetry(err) })
+	if err != nil {
+		return callCode, err
+	}
+	return common.CodeSuccess, nil
 }
 
 func (s *ModelCallService) EmbedText(ctx context.Context, modelRef string, texts []string, config *modelModule.EmbeddingConfig) ([]modelModule.EmbeddingData, common.ErrorCode, error) {
@@ -143,7 +183,7 @@ func (s *ModelCallService) EmbedText(ctx context.Context, modelRef string, texts
 				return verr
 			}
 			callCode = common.CodeServerError
-			embeds, invErr := embeddingModel.Embed(ctx, modelModule.EmbedRequest{Texts: texts}, embeddingCallConfig(info.Catalog, config), nil)
+			embeds, invErr := embeddingModel.Embed(ctx, modelModule.EmbedRequest{Texts: texts}, embeddingCallConfig(info.Catalog, config), nil, modelModule.ModelCallTaskExternalModelAPI)
 			if invErr != nil {
 				return invErr
 			}

@@ -111,6 +111,7 @@ export const SearchToolOperators = [
   Operator.TinyFishSearch,
   Operator.OctenSearch,
   Operator.ExaSearch,
+  Operator.AutomatioSearch,
   Operator.GainflowSearch,
   Operator.BattleTraining,
   Operator.SpecStreamSearch,
@@ -477,6 +478,24 @@ function createGoogleSearchInitialValues() {
 export const initialSearchApiValues = createGoogleSearchInitialValues();
 
 export const initialSerpWizSearchValues = createGoogleSearchInitialValues();
+
+export const initialAutomatioSearchValues = {
+  api_key: '',
+  query: AgentGlobals.SysQuery,
+  country: '',
+  language: '',
+  top_n: 10,
+  outputs: {
+    formalized_content: {
+      value: '',
+      type: 'string',
+    },
+    json: {
+      value: [],
+      type: 'Array<Object>',
+    },
+  },
+};
 
 export enum OctenTimeRange {
   Any = 'any',
@@ -1262,6 +1281,7 @@ export const RestrictedUpstreamMap = {
   [Operator.TinyFishSearch]: [Operator.Begin, Operator.Retrieval],
   [Operator.OctenSearch]: [Operator.Begin, Operator.Retrieval],
   [Operator.ExaSearch]: [Operator.Begin, Operator.Retrieval],
+  [Operator.AutomatioSearch]: [Operator.Begin, Operator.Retrieval],
   [Operator.GainflowSearch]: [Operator.Begin, Operator.Retrieval],
   [Operator.BattleTraining]: [Operator.Begin, Operator.Retrieval],
   [Operator.SpecStreamSearch]: [Operator.Begin, Operator.Retrieval],
@@ -1337,6 +1357,7 @@ export const NodeMap = {
   [Operator.SerpWizSearch]: 'ragNode',
   [Operator.OctenSearch]: 'ragNode',
   [Operator.ExaSearch]: 'ragNode',
+  [Operator.AutomatioSearch]: 'ragNode',
   [Operator.GainflowSearch]: 'ragNode',
   [Operator.BattleTraining]: 'ragNode',
   [Operator.SpecStreamSearch]: 'ragNode',

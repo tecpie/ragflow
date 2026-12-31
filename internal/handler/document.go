@@ -1639,6 +1639,7 @@ func mapDocumentListItem(doc *entity.DocumentListItem, metaFields map[string]int
 		"progress_msg":           stringValue(doc.ProgressMsg),
 		"latest_ingestion_event": latestEvent,
 		"process_begin_at":       formatTimePtr(doc.ProcessBeginAt),
+		"process_begin_time":     int64(0),
 		"process_duration":       processDuration,
 		"suffix":                 doc.Suffix,
 		"ingestion_status":       ingestionStatus,
@@ -1660,14 +1661,17 @@ func mapDocumentListItem(doc *entity.DocumentListItem, metaFields map[string]int
 	if doc.CreateTime != nil {
 		item["create_time"] = *doc.CreateTime
 	}
+	if doc.ProcessBeginAt != nil {
+		item["process_begin_time"] = doc.ProcessBeginAt.UnixMilli()
+	}
 	if doc.CreateDate != nil {
-		item["create_date"] = doc.CreateDate.Format("2006-01-02 15:04:05")
+		item["create_date"] = doc.CreateDate.Format(time.RFC3339)
 	}
 	if doc.UpdateTime != nil {
 		item["update_time"] = *doc.UpdateTime
 	}
 	if doc.UpdateDate != nil {
-		item["update_date"] = doc.UpdateDate.Format("2006-01-02 15:04:05")
+		item["update_date"] = doc.UpdateDate.Format(time.RFC3339)
 	}
 
 	return item
@@ -1691,7 +1695,7 @@ func formatTimePtr(value *time.Time) string {
 		return ""
 	}
 
-	return value.Format("2006-01-02 15:04:05")
+	return value.Format(time.RFC3339)
 }
 
 func stringValue(value *string) string {

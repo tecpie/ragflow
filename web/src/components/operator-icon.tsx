@@ -22,6 +22,7 @@ import scrapedoLogo from '@/assets/scrapedo.png';
 import searchapiLogo from '@/assets/searchapi.png';
 import serpwizLogo from '@/assets/svg/serpwiz.svg';
 import exaLogo from '@/assets/exa.png';
+import automatioLogo from '@/assets/svg/automatio.svg';
 import gainflowLogo from '@/assets/svg/gainflow.svg';
 import battleTrainingLogo from '@/assets/svg/battle-training.svg';
 import octenLogo from '@/assets/svg/octen.svg';
@@ -100,6 +101,7 @@ export const SVGIconMap = {
   [Operator.TinyFishSearch]: 'tinyfish',
   [Operator.OctenSearch]: 'octen',
   [Operator.ExaSearch]: 'exa',
+  [Operator.AutomatioSearch]: 'automatio',
   [Operator.GainflowSearch]: 'gainflow',
   [Operator.BattleTraining]: 'battle-training',
   [Operator.SpecStreamSearch]: 'specstream',
@@ -139,6 +141,7 @@ export const LogoIconMap: Partial<Record<Operator, string>> = {
   [Operator.SearchApiSearch]: searchapiLogo,
   [Operator.SerpWizSearch]: serpwizLogo,
   [Operator.ExaSearch]: exaLogo,
+  [Operator.AutomatioSearch]: automatioLogo,
   [Operator.BattleTraining]: battleTrainingLogo,
   [Operator.GainflowSearch]: gainflowLogo,
   [Operator.OctenSearch]: octenLogo,

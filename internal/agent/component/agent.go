@@ -90,16 +90,17 @@ type AgentComponent struct {
 
 // AgentParam captures the (resolved) DSL parameters for an Agent node.
 type AgentParam struct {
-	ModelID      string
-	Description  string
-	SystemPrompt string
-	UserPrompt   string
-	Thinking     string
-	MaxTokens    *int
-	TopP         *float64
-	Temperature  *float64
-	Tools        []string                  // Agent-visible tool names resolved into Eino BaseTool instances
-	ToolParams   map[string]map[string]any // node-level tool constructor params keyed by tool name
+	ModelID           string
+	Description       string
+	SystemPrompt      string
+	UserPrompt        string
+	Thinking          string
+	MaxTokens         *int
+	TopP              *float64
+	Temperature       *float64
+	RepetitionPenalty *float64                  // sent only while RepetitionPenaltyEnabled is set
+	Tools             []string                  // Agent-visible tool names resolved into Eino BaseTool instances
+	ToolParams        map[string]map[string]any // node-level tool constructor params keyed by tool name
 	// ToolCanvasNames is parallel to Tools: canvas node "name" for each
 	// tool object (empty when the tool was a bare string). Used to label
 	// <tool_call> verbose output with human-readable display names.
@@ -136,12 +137,13 @@ type AgentParam struct {
 	// Invoke appends each description to the system prompt.
 	OutputSchema map[string]any
 
-	// MaxTokensDisabled, TopPDisabled and TemperatureDisabled record a DSL
+	// The *Disabled fields below record a DSL
 	// *Enabled switch set to false, so runtime inputs that carry the value
 	// without its switch do not bring it back (see gateSampler).
-	MaxTokensDisabled   bool
-	TopPDisabled        bool
-	TemperatureDisabled bool
+	MaxTokensDisabled        bool
+	TopPDisabled             bool
+	TemperatureDisabled      bool
+	RepetitionPenaltyEnabled bool
 
 	visualFiles []string // image URIs resolved from VisualFilesVar for this invocation
 	// modelGroup carries gp- failover wiring for this invocation: the
@@ -874,18 +876,7 @@ func addToolCallMemory(ctx context.Context, db *gorm.DB, p AgentParam, msg *sche
 	system := "You are a memory summarizer. Given a list of tool calls the assistant just made, output ONE short sentence (max 30 words) describing what the assistant did, suitable for a future-turn conversation history. Output ONLY the sentence, no preamble, no quotes."
 	user := "Tool calls: " + callsDesc.String()
 	inv := getDefaultChatInvoker()
-	resp, _, err := invokeChatWithGroupFailover(ctx, db, p.auxiliaryChatFailover(), inv, ChatInvokeRequest{
-		Driver:    p.Driver,
-		ModelName: p.ModelID,
-		APIKey:    p.APIKey,
-		BaseURL:   p.BaseURL,
-		ModelID:   p.memberModelID,
-		Messages: []schema.Message{
-			{Role: schema.System, Content: system},
-			{Role: schema.User, Content: user},
-		},
-		TopP: p.TopP,
-	}, failoverCanRetry)
+	resp, _, err := invokeChatWithGroupFailover(ctx, db, p.auxiliaryChatFailover(), inv, p.auxiliaryChatRequest(system, user), failoverCanRetry)
 	if err != nil {
 		return "", err
 	}
@@ -929,18 +920,7 @@ func applyCitationGrounding(ctx context.Context, db *gorm.DB, p AgentParam, cont
 	}
 	systemPrompt, ids := prompts.CitationPlusPrompt(chunks)
 	inv := getDefaultChatInvoker()
-	req := ChatInvokeRequest{
-		Driver:    p.Driver,
-		ModelName: p.ModelID,
-		APIKey:    p.APIKey,
-		BaseURL:   p.BaseURL,
-		ModelID:   p.memberModelID,
-		Messages: []schema.Message{
-			{Role: schema.System, Content: systemPrompt},
-			{Role: schema.User, Content: content},
-		},
-		TopP: p.TopP,
-	}
+	req := p.auxiliaryChatRequest(systemPrompt, content)
 	var resp *ChatInvokeResponse
 	var err error
 	emittedVisible := false
@@ -1176,18 +1156,7 @@ func optimizeMultiTurnQuestion(ctx context.Context, db *gorm.DB, p AgentParam, h
 	system := "You are a question rephraser. Given conversation history and the user's latest input, rewrite the latest input as a self-contained question that does not require the history to understand. Output ONLY the rephrased question, no preamble, no quotes."
 	user := "Conversation history:\n" + histBuf.String() + "\n\nUser's latest input:\n" + p.UserPrompt
 	inv := getDefaultChatInvoker()
-	resp, _, err := invokeChatWithGroupFailover(ctx, db, p.auxiliaryChatFailover(), inv, ChatInvokeRequest{
-		Driver:    p.Driver,
-		ModelName: p.ModelID,
-		APIKey:    p.APIKey,
-		BaseURL:   p.BaseURL,
-		ModelID:   p.memberModelID,
-		Messages: []schema.Message{
-			{Role: schema.System, Content: system},
-			{Role: schema.User, Content: user},
-		},
-		TopP: p.TopP,
-	}, failoverCanRetry)
+	resp, _, err := invokeChatWithGroupFailover(ctx, db, p.auxiliaryChatFailover(), inv, p.auxiliaryChatRequest(system, user), failoverCanRetry)
 	if err != nil {
 		return "", err
 	}
@@ -1782,8 +1751,10 @@ func buildAgentChatModel(ctx context.Context, p AgentParam) (*models.EinoChatMod
 		MaxTokens:   p.MaxTokens,
 		Temperature: p.Temperature,
 		Thinking:    new(p.Thinking == "enabled"),
+
+		RepetitionPenalty: activeRepetitionPenalty(p.RepetitionPenalty, p.RepetitionPenaltyEnabled),
 	}
-	return models.NewEinoChatModel(cm, chatCfg), nil
+	return models.NewEinoChatModel(cm, chatCfg).WithDefaultCallTask(models.ModelCallTaskAgentWorkflow), nil
 }
 
 // artifactEntry is the shape of a single tool-returned artifact
@@ -2110,6 +2081,24 @@ func formatAgentRuntimePrompt(inputs map[string]any, userPrompt string) string {
 	return b.String()
 }
 
+// auxiliaryChatRequest builds the request for the Agent's side calls: tool-call
+// memory, citation grounding and multi-turn rephrasing.
+func (p AgentParam) auxiliaryChatRequest(system, user string) ChatInvokeRequest {
+	return ChatInvokeRequest{
+		Driver:    p.Driver,
+		ModelName: p.ModelID,
+		APIKey:    p.APIKey,
+		BaseURL:   p.BaseURL,
+		ModelID:   p.memberModelID,
+		Messages: []schema.Message{
+			{Role: schema.System, Content: system},
+			{Role: schema.User, Content: user},
+		},
+		TopP:              p.TopP,
+		RepetitionPenalty: activeRepetitionPenalty(p.RepetitionPenalty, p.RepetitionPenaltyEnabled),
+	}
+}
+
 // mergeAgentParam layers raw inputs over the receiver's default param set.
 //
 // v1 aliases accepted alongside the v2 names: "llm_id" → "model_id",
@@ -2155,6 +2144,7 @@ func mergeAgentParam(base AgentParam, inputs map[string]any) AgentParam {
 		p.Temperature = &f
 	}
 	gateSampler(inputs, "temperatureEnabled", &p.Temperature, &p.TemperatureDisabled)
+	mergeRepetitionPenalty(inputs, &p.RepetitionPenalty, &p.RepetitionPenaltyEnabled)
 	if v, ok := stringFrom(inputs, "thinking"); ok {
 		p.Thinking = v
 	}

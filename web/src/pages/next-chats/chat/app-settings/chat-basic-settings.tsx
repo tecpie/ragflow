@@ -19,7 +19,10 @@
 import { AvatarNameDescription } from '@/components/avatar-name-description';
 import { KnowledgeBaseFormField } from '@/components/knowledge-base-item';
 import { LayoutRecognizeFormField } from '@/components/layout-recognize-form-field';
-import { LlmSettingFieldItems } from '@/components/llm-setting-items/next';
+import {
+  defaultLlmSettingFields,
+  LlmSettingFieldItems,
+} from '@/components/llm-setting-items/next';
 import {
   FormControl,
   FormField,
@@ -76,6 +79,7 @@ export default function ChatBasicSetting({
         showCollapse
         collapseOpen={collapseOpen}
         onCollapseOpenChange={onCollapseOpenChange}
+        showFields={[...defaultLlmSettingFields, 'repetition_penalty']}
       ></LlmSettingFieldItems>
 
       <FormField
