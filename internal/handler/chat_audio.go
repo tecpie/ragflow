@@ -221,11 +221,7 @@ func saveAudioUpload(c *gin.Context) string {
 		common.RespondError(c, common.CodeArgumentError, "invalid multipart form: "+err.Error())
 		return ""
 	}
-	defer func() {
-		if c.Request.MultipartForm != nil {
-			_ = c.Request.MultipartForm.RemoveAll()
-		}
-	}()
+	defer cleanupMultipartForm(c)
 
 	fileHeader, err := c.FormFile("file")
 	if err != nil {

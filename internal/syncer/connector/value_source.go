@@ -285,7 +285,7 @@ func openRDBMSForQuery(source string, config map[string]any) (*sql.DB, string, r
 		if err != nil {
 			return nil, "", nil, nil, err
 		}
-		return db, c.query, c.scanRow, func() { _ = db.Close() }, nil
+		return db, c.query, scanRDBMSRow, func() { _ = db.Close() }, nil
 	case "postgresql":
 		c, err := NewPostgreSQLConnector(config)
 		if err != nil {
@@ -295,7 +295,7 @@ func openRDBMSForQuery(source string, config map[string]any) (*sql.DB, string, r
 		if err != nil {
 			return nil, "", nil, nil, err
 		}
-		return db, c.query, c.scanRow, func() { _ = db.Close() }, nil
+		return db, c.query, scanRDBMSRow, func() { _ = db.Close() }, nil
 	default:
 		return nil, "", nil, nil, fmt.Errorf("unsupported RDBMS source: %s", source)
 	}

@@ -125,7 +125,7 @@ func (c *visionPDFCropper) Crop(ctx context.Context, item map[string]any) (*visi
 		}
 		positions = extendSignatureBandPositions(positions, pageW, pageH)
 	}
-	if raster, err := deepdocpdf.CropLargePage(c.engine, positions, false); err != nil {
+	if raster, err := deepdocpdf.CropLargePage(c.engine, positions, nil); err != nil {
 		return nil, err
 	} else if raster != nil {
 		if renderCtx.Err() != nil {

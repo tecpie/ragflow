@@ -17,6 +17,7 @@
 import Image, { AuthenticatedImg } from '@/components/image';
 import SvgIcon from '@/components/svg-icon';
 import { SafeImg } from '@/components/safe-img';
+import { CitationBadgeClassName } from '../markdown-content/reference-utils';
 import {
   MarkdownRemarkPlugins,
   MarkdownRemarkPluginsLite,
@@ -58,7 +59,6 @@ import {
   type CitationKey,
 } from '@/utils/citation-utils';
 import { getDirAttribute } from '@/utils/text-direction';
-import * as HoverCardPrimitive from '@radix-ui/react-hover-card';
 
 import { useFetchDocumentThumbnailsByIds } from '@/hooks/use-document-request';
 import { useLoadingPause } from '@/hooks/use-loading-pause';
@@ -291,7 +291,15 @@ function MarkdownContent({
     const safeContent = escapeUnmatchedAngleBrackets(content);
 
     let text = DOMPurify.sanitize(safeContent, {
-      ADD_TAGS: ['think', 'section', 'details', 'summary', 'retrieving', 'tool_call', 'pre'],
+      ADD_TAGS: [
+        'think',
+        'section',
+        'details',
+        'summary',
+        'retrieving',
+        'tool_call',
+        'pre',
+      ],
       ADD_ATTR: ['class'],
     });
     // let text = content;
@@ -524,16 +532,14 @@ function MarkdownContent({
           return (
             <HoverCard key={`${String(chunkKey)}-${displayIndex}`}>
               <HoverCardTrigger>
-                <bdi className="text-text-secondary bg-bg-card rounded-2xl px-1 mx-1 text-nowrap inline-block">
+                <bdi className={CitationBadgeClassName}>
                   [{displayIndex + 1}]
                 </bdi>
               </HoverCardTrigger>
               {chunkItem && (
-                <HoverCardPrimitive.Portal>
-                  <HoverCardContent className="max-w-3xl">
-                    {renderPopoverContent(chunkKey)}
-                  </HoverCardContent>
-                </HoverCardPrimitive.Portal>
+                <HoverCardContent className="max-w-3xl">
+                  {renderPopoverContent(chunkKey)}
+                </HoverCardContent>
               )}
             </HoverCard>
           );

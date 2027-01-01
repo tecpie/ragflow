@@ -118,3 +118,16 @@ func resolveTerminals(components map[string]canvas.CanvasComponent) ([]string, b
 	sort.Strings(terminals)
 	return terminals, len(terminals) == 1 && len(tokenizers) == 1 && terminals[0] == tokenizers[0]
 }
+
+// componentName reads a DSL component's type from the nested obj or the flat name.
+func componentName(comp map[string]any) string {
+	if obj, ok := comp["obj"].(map[string]any); ok {
+		if name, ok := obj["component_name"].(string); ok {
+			return strings.ToLower(name)
+		}
+	}
+	if name, ok := comp["name"].(string); ok {
+		return strings.ToLower(name)
+	}
+	return ""
+}
